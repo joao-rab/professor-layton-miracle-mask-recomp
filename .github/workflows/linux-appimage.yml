@@ -127,10 +127,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      # the release's text is docs/releases/<tag>.md, a line pointing to the README when there is none
+      - name: Release notes
+        if: github.ref_type == 'tag'
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          [ -f "$notes" ] || printf 'See the [README](%s/%s#readme).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" > "$notes"
+
       - name: Attach to the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
           files: |
             dist/*.AppImage
             dist/*.tar.gz
