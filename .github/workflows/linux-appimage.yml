@@ -22,9 +22,9 @@ permissions:
 
 env:
   ZAKURO_REPO: https://github.com/fearkov/zakuro.git
-  ZAKURO_COMMIT: 14e5786     # Zakuro 0.2.33, the base of kit/zakuro-local.patch
+  ZAKURO_COMMIT: '14e5786904727f8438600741e6b74b65be5e9f42'     # Zakuro 0.2.33, the base of kit/zakuro-local.patch
   RECOMP_REPO: https://github.com/fearkov/3dsrecomp.git
-  RECOMP_COMMIT: 730fbac3    # the 3dsrecomp Zakuro 0.2.33 pins
+  RECOMP_COMMIT: '730fbac3b104a904d1a3d2faab8b3c903fad7a09'    # the 3dsrecomp Zakuro 0.2.33 pins
   EXE: LaytonMiracleMask
 
 jobs:
