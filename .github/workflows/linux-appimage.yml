@@ -104,14 +104,14 @@ jobs:
         run: |
           image="$GITHUB_WORKSPACE/dist/$EXE-$VERSION-linux-x64.AppImage"
           "$image" --help | grep -F 'Linux x86-64'
-          fake() {   # fake <file> <flags byte>: an NCCH header, program id 00040000000A8600
+          fake() {   # fake <file> <flags byte, octal>: an NCCH header, program id 00040000000A8600 (octal escapes: sh's printf has no \x)
             head -c 512 /dev/zero > "$1"
             printf 'NCCH' | dd of="$1" bs=1 seek=256 conv=notrunc 2>/dev/null
-            printf '\x00\x86\x0A\x00\x00\x00\x04\x00' | dd of="$1" bs=1 seek=280 conv=notrunc 2>/dev/null
-            printf "\\x$2" | dd of="$1" bs=1 seek=399 conv=notrunc 2>/dev/null
+            printf '\000\206\012\000\000\000\004\000' | dd of="$1" bs=1 seek=280 conv=notrunc 2>/dev/null
+            printf "\\$2" | dd of="$1" bs=1 seek=399 conv=notrunc 2>/dev/null
           }
-          fake "$RUNNER_TEMP/decrypted.cxi" 04
-          fake "$RUNNER_TEMP/encrypted.cxi" 00
+          fake "$RUNNER_TEMP/decrypted.cxi" 004
+          fake "$RUNNER_TEMP/encrypted.cxi" 000
           "$image" --check --yes --rom "$RUNNER_TEMP/decrypted.cxi" | grep -F 'title 00040000000A8600'
           status=0
           "$image" --check --yes --rom "$RUNNER_TEMP/encrypted.cxi" || status=$?
