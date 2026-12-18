@@ -202,11 +202,10 @@ jobs:
         shell: pwsh
         run: |
           $zip = Get-ChildItem -LiteralPath dist -Filter '*.zip' | Select-Object -First 1
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpacked
+          New-Item -ItemType Directory -Path unpacked | Out-Null
+          tar.exe -xf $zip.FullName -C unpacked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $game = Join-Path unpacked $zip.BaseName
-          if ((Get-FileHash recomplauncher.json).Hash -ne (Get-FileHash (Join-Path $game recomplauncher.json)).Hash) {
-              throw 'The ZIP did not contain the release manifest.'
-          }
           python kit/test-prepare.py (Join-Path $game "$env:EXE.exe")
 
   release:

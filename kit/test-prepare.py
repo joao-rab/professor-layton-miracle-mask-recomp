@@ -1,5 +1,6 @@
 """Exercise the portable setup without starting the game or using any game data."""
 
+import json
 import os
 from pathlib import Path
 import struct
@@ -24,6 +25,8 @@ def fixture(path, title, decrypted):
 
 
 program = Path(sys.argv[1]).resolve()
+manifest = Path(__file__).resolve().parents[1] / "recomplauncher.json"
+assert json.loads((program.parent / manifest.name).read_bytes()) == json.loads(manifest.read_bytes())
 with tempfile.TemporaryDirectory(prefix="miracle mask ") as temporary:
     root = Path(temporary)
     data = root / "launcher data"
