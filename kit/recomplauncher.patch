@@ -21,7 +21,7 @@ index d1ec68d..ebf48ad 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 3e08157..2635a20 100644
+index 3e08157..1f465e8 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
 @@ -12,8 +12,11 @@
@@ -59,7 +59,7 @@ index 3e08157..2635a20 100644
 +    let mut cli = std::env::args_os().skip(1).peekable();
 +    #[cfg(windows)]
 +    if cli.peek().is_some_and(|arg| arg == "--compiler-child") {
-+        prepare::compiler_child(bin, cli.skip(1));
++        prepare::compiler_child(cli.skip(1));
 +    }
 +    let mut preparing = false;
 +    let mut copy = None;
@@ -157,15 +157,16 @@ index 3e08157..2635a20 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..787535f
+index 0000000..5332aaf
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,212 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
 +use std::io::{self, Read};
-+use std::path::Path;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::AtomicBool;
 +
 +use recomp3ds::build::{self, Event, Options};
 +use recomp3ds::compile::Compiler;
@@ -225,15 +226,34 @@ index 0000000..787535f
 +        std::env::set_var("ZIG_GLOBAL_CACHE_DIR", work.join("zig-global"));
 +        std::env::set_var("ZIG_LOCAL_CACHE_DIR", work.join("zig-local"));
 +    }
-+    let bundled = bundled_zig(bin);
-+    let compiler = if !bundled.is_file() {
-+        Compiler::find()
-+    } else if cfg!(windows) {
-+        Some(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-child"]))
-+    } else {
-+        Some(Compiler::new(bundled, &["cc"]))
++    // A Zig placed beside the program, else a C compiler on this computer, else Zig downloaded into scratch for this
++    // build only (the releases don't carry it: it is about 100 MB). Zig is pinned, checked against its SHA-256.
++    let zig = match bundled_zig(bin) {
++        bundled if bundled.is_file() => Some(bundled),
++        _ => None,
 +    };
-+    let compiler = compiler.ok_or("No C compiler found. Extract the complete release or set CC to a working C compiler.")?;
++    let compiler = match zig {
++        Some(zig) => zig_compiler(zig)?,
++        None => match Compiler::find() {
++            Some(compiler) => compiler,
++            None => {
++                let size = zakuro::zig::download_size().ok_or("No C compiler found, and there is no Zig download for this system. Install gcc or clang, or set CC.")?;
++                println!("progress 0.06 Downloading the C compiler (Zig, {} MB)", size / 1_000_000);
++                let shown = std::cell::Cell::new(0u32);
++                let progress = |done: f32| {
++                    let percent = (done * 100.0) as u32;
++                    if percent > shown.get() {
++                        shown.set(percent);
++                        println!("progress {:.3} Downloading the C compiler (Zig, {percent}%)", 0.06 + 0.04 * done);
++                    }
++                };
++                let tools = work.join("tools");
++                zakuro::zig::download(&tools, &progress, &AtomicBool::new(false))
++                    .map_err(|err| format!("No C compiler found, and Zig could not be downloaded: {err}. Check the connection, or install gcc or clang, or set CC."))?;
++                zig_compiler(downloaded_zig(&tools))?
++            }
++        },
++    };
 +    let staged_rom = work.join("game.3ds");
 +    let rom = if same_copy {
 +        &kept
@@ -286,16 +306,38 @@ index 0000000..787535f
 +    }
 +}
 +
-+fn bundled_zig(bin: &Path) -> std::path::PathBuf {
-+    bin.join("tools/zig").join(if cfg!(windows) { "zig.exe" } else { "zig" })
++fn zig_name() -> &'static str {
++    if cfg!(windows) { "zig.exe" } else { "zig" }
++}
++
++fn bundled_zig(bin: &Path) -> PathBuf {
++    bin.join("tools/zig").join(zig_name())
++}
++
++fn downloaded_zig(tools: &Path) -> PathBuf {
++    tools.join("zig-0.17.0").join(zig_name())
++}
++
++/// zig cc; on Windows through this program, so compiling opens no console window per C file
++fn zig_compiler(zig: PathBuf) -> Result<Compiler, String> {
++    if cfg!(windows) {
++        let zig = zig.to_str().ok_or("The compiler's path is not valid Unicode.")?.to_owned();
++        Ok(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-child", &zig]))
++    } else {
++        Ok(Compiler::new(zig, &["cc"]))
++    }
 +}
 +
 +#[cfg(windows)]
-+pub fn compiler_child(bin: &Path, args: impl Iterator<Item = std::ffi::OsString>) -> ! {
++pub fn compiler_child(mut args: impl Iterator<Item = std::ffi::OsString>) -> ! {
 +    use std::os::windows::process::CommandExt;
 +
 +    // Zig is a console program. Recompiling from the GUI must not open a console per C file.
-+    let status = std::process::Command::new(bundled_zig(bin))
++    let Some(zig) = args.next() else {
++        eprintln!("--compiler-child needs the compiler's path");
++        std::process::exit(2);
++    };
++    let status = std::process::Command::new(zig)
 +        .arg("cc")
 +        .args(args)
 +        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
@@ -332,9 +374,18 @@ index 0000000..787535f
 +    Ok(true)
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index c63b664..88a7629 100644
+index c63b664..ae54382 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
+@@ -19,7 +19,7 @@ mod pro_controller;
+ mod recompile;
+ mod report;
+ mod settings;
+-mod zig;
++pub mod zig;
+ 
+ use std::path::{Path, PathBuf};
+ use std::time::{Duration, Instant};
 @@ -1456,6 +1456,10 @@ impl App {
      /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
      /// download says the player agreed to download a compiler if there's none

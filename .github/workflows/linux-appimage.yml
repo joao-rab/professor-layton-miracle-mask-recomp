@@ -103,6 +103,15 @@ jobs:
           cmp squashfs-root/AppRun "$name/AppRun"
           cmp "squashfs-root/usr/bin/$EXE" "$name/usr/bin/$EXE"
           python3 "$GITHUB_WORKSPACE/kit/test-prepare.py" squashfs-root/AppRun
+          # with no C compiler on PATH, preparing downloads Zig for that build only
+          mkdir "$RUNNER_TEMP/nocc"
+          for tool in sh dirname readlink curl tar xz; do ln -s "$(command -v "$tool")" "$RUNNER_TEMP/nocc/$tool"; done
+          status=0
+          env -u CC PATH="$RUNNER_TEMP/nocc" "$(command -v python3)" "$GITHUB_WORKSPACE/kit/test-prepare.py" squashfs-root/AppRun \
+            > "$RUNNER_TEMP/nocc.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/nocc.log"
+          test "$status" -eq 0
+          grep -F 'Downloading the C compiler' "$RUNNER_TEMP/nocc.log"
 
       - name: Upload the installer
         uses: actions/upload-artifact@v7
@@ -171,7 +180,6 @@ jobs:
           cp "$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" README.md LICENSE recomplauncher.json "dist/$package/"
           cp files/Zakuro-LICENSE.txt files/SDL3-LICENSE.txt "dist/$package/"
           unzip -p "$archive" "SDL3-$SDL_VERSION/x86_64-w64-mingw32/bin/SDL3.dll" > "dist/$package/SDL3.dll"
-          sh kit/package-zig.sh windows "dist/$package/tools/zig"
           for binary in "dist/$package/$EXE.exe" "dist/$package/SDL3.dll"; do
             file "$binary" | grep -F 'x86-64'
           done
@@ -188,7 +196,7 @@ jobs:
   windows-test:
     needs: windows
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -207,6 +215,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $game = Join-Path unpacked $zip.BaseName
           python kit/test-prepare.py (Join-Path $game "$env:EXE.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check Easy Setup with no compiler (downloads Zig)
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $zip = Get-ChildItem -LiteralPath dist -Filter '*.zip' | Select-Object -First 1
+          $game = Join-Path unpacked $zip.BaseName
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:CC -ErrorAction SilentlyContinue
+          $out = & $python kit/test-prepare.py (Join-Path $game "$env:EXE.exe")
+          $out | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($out -match 'Downloading the C compiler')) { Write-Error 'Zig was not downloaded'; exit 1 }
 
   release:
     if: github.ref_type == 'tag'

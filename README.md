@@ -13,7 +13,7 @@ Build a native Windows or Linux version of *Professor Layton and the Miracle Mas
 - Windows 10 or 11 x64, or Linux x86-64 with glibc 2.35 or newer and ALSA.
 - A Vulkan-capable GPU with current drivers.
 - Your own **decrypted European** copy (`.3ds`, `.cci`, `.cxi` or `.cia`, title ID `00040000000A8600`).
-- About 1 GB of temporary build space, plus room for the copy and the download. The release includes Zig 0.17.0, which compiles the generated C locally.
+- About 1 GB of temporary build space, plus room for the copy. Preparing compiles the generated C locally with gcc or clang if your system has one. Otherwise it downloads Zig 0.17.0 (about 100 MB, checked against its SHA-256), uses it for that build only and deletes it afterwards.
 
 ## Installing
 
@@ -157,7 +157,7 @@ On Linux install the build libraries `libasound2-dev`, `libudev-dev` and `pkg-co
 
 ## Packaging a release
 
-The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks the portable Windows and Linux downloads. A tag such as `v1.1` stages the ZIP, AppImage and tarball in a release draft. Each package contains `recomplauncher.json` and the pinned Zig toolchain. To package Linux locally, run `sh kit/linux/package.sh <built LaytonMiracleMask> vX.Y dist`.
+The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks the portable Windows and Linux downloads. A tag such as `v1.1` stages the ZIP, AppImage and tarball in a release draft. Each package contains `recomplauncher.json`. To package Linux locally, run `sh kit/linux/package.sh <built LaytonMiracleMask> vX.Y dist`.
 
 ## Credits
 
@@ -167,7 +167,7 @@ The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) 
 | [fearkov · Zakuro](https://github.com/fearkov/zakuro) | 3DS runtime: kernel and services (HLE), Vulkan GPU renderer, sound, cheats, texture packs, save states |
 | [fearkov · 3dsrecomp](https://github.com/fearkov/3dsrecomp) | 3DS static recompiler (ARM to C) |
 | [SDL](https://libsdl.org/) | Switch Pro controller input on Windows |
-| [Zig](https://ziglang.org/) | The C compiler the setup can download |
+| [Zig](https://ziglang.org/) | The C compiler preparation downloads when the system has none |
 | [AppImage](https://appimage.org/) | The Linux installer's format (appimagetool and its runtime) |
 | Citra / [Azahar](https://github.com/azahar-emu/azahar) | The texture pack and cheat formats |
 
