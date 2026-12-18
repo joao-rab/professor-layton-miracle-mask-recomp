@@ -1,5 +1,7 @@
 # Professor Layton and the Miracle Mask · Native PC Kit
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > **AI disclosure** — This kit was developed with the help of artificial intelligence (AI).
 
 Build a native Windows or Linux version of *Professor Layton and the Miracle Mask* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **European release (`00040000000A8600`)** and turns on the 60 FPS cheat automatically. The kit contains no game code or data.
