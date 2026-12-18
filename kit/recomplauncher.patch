@@ -21,7 +21,7 @@ index d1ec68d..ebf48ad 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 3e08157..fab2d5c 100644
+index 3e08157..2635a20 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
 @@ -12,8 +12,11 @@
@@ -36,7 +36,18 @@ index 3e08157..fab2d5c 100644
  // (the game is chosen when building: ZAKURO_GAME_TITLE and ZAKURO_GAME_NAME, the Miracle Mask w/o them)
  const TITLE: &str = match option_env!("ZAKURO_GAME_TITLE") {
      Some(title) => title,
-@@ -56,19 +59,58 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+@@ -46,6 +49,10 @@ fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
+ }
+ 
+ fn rom(dir: &Path) -> Option<PathBuf> {
++    let prepared = dir.join("game/game.3ds");
++    if dir.join("prepared-version").is_file() && prepared.is_file() {
++        return Some(prepared);
++    }
+     let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
+         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+         .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
+@@ -56,19 +63,58 @@ fn rom(dir: &Path) -> Option<PathBuf> {
  
  fn main() {
      let exe = std::env::current_exe().expect("where the program is");
@@ -98,7 +109,7 @@ index 3e08157..fab2d5c 100644
          }
          std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
          std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
-@@ -76,21 +118,40 @@ fn main() {
+@@ -76,21 +122,40 @@ fn main() {
          std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
          std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
      }
@@ -146,13 +157,13 @@ index 3e08157..fab2d5c 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..8c84c96
+index 0000000..787535f
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,170 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
-+use std::fs::{self, File};
++use std::fs::{self, File, OpenOptions};
 +use std::io::{self, Read};
 +use std::path::Path;
 +
@@ -170,8 +181,13 @@ index 0000000..8c84c96
 +    // Both readers detect the container by its header, including a decrypted CIA.
 +    let kept = data.join("game/game.3ds");
 +    let stamp = data.join("prepared-version");
-+    let work = data.join("cache/prepare");
++    let cache = data.join("cache");
++    let work = cache.join("prepare");
 +    let lib = data.join("recompiled").join(format!("{TITLE}.{}", std::env::consts::DLL_EXTENSION));
++    fs::create_dir_all(&cache).map_err(fs_error)?;
++    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
++        .open(cache.join("prepare.lock")).map_err(fs_error)?;
++    lock.try_lock().map_err(|err| format!("Could not lock the build. If another setup is running, wait for it to finish. {err}"))?;
 +    // RecompLauncher can kill the entire process tree, so a cancelled run may leave scratch files.
 +    remove_work(&work).map_err(|err| format!("Could not clean previous build files: {err}"))?;
 +    println!("progress 0.02 Checking the game copy");
