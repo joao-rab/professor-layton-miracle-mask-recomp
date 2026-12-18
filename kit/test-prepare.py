@@ -31,6 +31,10 @@ with tempfile.TemporaryDirectory(prefix="miracle mask ") as temporary:
     env.pop("APPIMAGE", None)
     env["APPDIR"] = str(program.parent)
 
+    # Check the usual entry point with no ROM. It must return to the launcher without a GUI.
+    missing = subprocess.run([program], cwd=root, env=env, capture_output=True, text=True)
+    assert missing.returncode == 2 and "No game in" in missing.stderr
+
     def prepare(*args):
         result = subprocess.run([program, "--prepare", *args], cwd=root, env=env, capture_output=True, text=True)
         print(result.stdout, end="")

@@ -13,8 +13,15 @@ name="zig-x86_64-$target-$version"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 archive="$work/$name.$ext"
-curl -fsSL --retry 3 -o "$archive" "https://ziglang.org/download/$version/$name.$ext"
-echo "$hash  $archive" | sha256sum -c -
+for base in "https://zig.linus.dev/zig" "https://ziglang.freetls.fastly.net" "https://ziglang.org/download/$version"; do
+    echo "Fetching Zig for $target from $base"
+    if curl -fsSL --connect-timeout 10 --max-time 120 --speed-limit 50000 --speed-time 15 \
+        -o "$archive" "$base/$name.$ext" && echo "$hash  $archive" | sha256sum -c -; then
+        break
+    fi
+    rm -f "$archive"
+done
+[ -f "$archive" ] || { echo "Could not download a verified Zig archive for $target" >&2; exit 1; }
 case "$ext" in
     zip) unzip -q "$archive" -d "$work" ;;
     tar.xz) tar -xJf "$archive" -C "$work" ;;

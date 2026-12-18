@@ -31,6 +31,7 @@ cp "$game" "$app/usr/bin/$EXE"
 chmod +x "$app/usr/bin/$EXE"
 cp "$here/icon.png" "$app/$SLUG.png"
 cp "$repo/recomplauncher.json" "$repo/README.md" "$repo/LICENSE" "$app/"
+cp "$repo/files/Zakuro-LICENSE.txt" "$app/"
 sh "$repo/kit/package-zig.sh" linux "$app/usr/bin/tools/zig"
 cat > "$app/AppRun" <<'EOF'
 #!/bin/sh
