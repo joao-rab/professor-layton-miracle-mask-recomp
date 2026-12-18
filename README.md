@@ -118,8 +118,6 @@ A key or combination that another shortcut had moves to the new one; L2 + R2 and
 
 Open **Settings → Controls**. Click a binding, then press and release a key or button; Esc cancels. The **Held now** line at the top shows the 3DS buttons you are pressing. Controller buttons that Windows has no name for are saved by number.
 
-**Switch Pro controllers** (057e:2009) are read through SDL3, both in the game and in the menu. Plus is Start and minus is Select. L/R and ZL/ZR map to the matching 3DS buttons. The left stick moves the Circle Pad and the right stick moves the C Stick. L3/R3 can be assigned to any action. Other controllers use Windows.Gaming.Input through gilrs. The log shows `SDL3 Switch Pro connected` when the dedicated reader opens the controller.
-
 ## Fast forward
 
 Press **Tab**, or the controller shortcut (R3 by default), to switch between normal speed and fast forward. Set the limit in **Settings → System → Fast forward limit**: at least 100%, 200% (twice normal speed) by default. The overlay shows the limit; the speed you actually reach depends on your PC.
@@ -139,13 +137,7 @@ To start a pack of your own, turn on **Dump textures** in the same tab. Textures
 
 ## Cheats
 
-Cheats use the **Citra format** and live in `cheats\00040000000A8600.txt`. The setup writes the 60 FPS cheat there, turned on, if the file doesn't exist yet:
-
-```text
-[60 FPS]
-*citra_enabled
-004258A0 00000101
-```
+Cheats use the **Citra format** and live in `cheats\00040000000A8600.txt`.
 
 Open **Esc → Cheats** to turn entries on or off. Add your own entries to the same file: a `[Name]` line, an optional `*citra_enabled` line to start it on, then the code lines.
 
@@ -155,24 +147,6 @@ Open **Esc → Cheats** to turn entries on or off. Add your own entries to the s
 - **Save states** are in `states\00040000000A8600\1.state` to `9.state`. **F2** saves, **F4** loads and **F3** picks the slot; the menu's save-state card does the same. A save state holds the running code, so after a recompile prefer the game's own saves.
 - **Logs** are in `logs\zakuro.log`, with the previous session in `logs\zakuro.previous.log`. Remove personal paths before posting excerpts.
 - **Setup errors** appear in the build log. Click **Copy** before closing the setup window.
-
-## Command line
-
-Arguments given to `LaytonMiracleMask.exe` go on to Zakuro:
-
-| Argument | Does |
-| --- | --- |
-| `--fullscreen` | Starts in fullscreen |
-| `--interpreter` | Runs the game's code in Zakuro's interpreter instead of the recompiled DLL (slow; for debugging) |
-| `--fast-forward N` | Fast forward at N times the normal speed for this session, over the setting |
-
-Environment variables for troubleshooting:
-
-| Variable | Does |
-| --- | --- |
-| `ZAKURO_TRACE_FRAMES=1` | Every 5 seconds, logs the pictures a second and the game's waits by caller |
-| `ZAKURO_TRACE_WATCH=<hex>,<hex>` | With the above, also logs every new value of those memory words |
-| `RUST_LOG=info` | The log's level of detail |
 
 ## Building from source
 
