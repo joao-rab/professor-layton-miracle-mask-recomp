@@ -1,0 +1,332 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6727e77..d9cea6c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4732,6 +4732,7 @@ dependencies = [
+ name = "zakuro-game"
+ version = "0.1.0"
+ dependencies = [
++ "recomp3ds",
+  "zakuro",
+ ]
+ 
+diff --git a/crates/game/Cargo.toml b/crates/game/Cargo.toml
+index d1ec68d..ebf48ad 100644
+--- a/crates/game/Cargo.toml
++++ b/crates/game/Cargo.toml
+@@ -10,4 +10,5 @@ name = "LaytonMiracleMask"
+ path = "src/main.rs"
+ 
+ [dependencies]
++recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
+ zakuro = { path = "../zakuro" }
+diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
+index 3e08157..fab2d5c 100644
+--- a/crates/game/src/main.rs
++++ b/crates/game/src/main.rs
+@@ -12,8 +12,11 @@
+ //! Arguments given to it are passed on to Zakuro after these (--fullscreen, --interpreter ...).
+ #![windows_subsystem = "windows"]
+ 
++use std::ffi::OsStr;
+ use std::path::{Path, PathBuf};
+ 
++mod prepare;
++
+ // (the game is chosen when building: ZAKURO_GAME_TITLE and ZAKURO_GAME_NAME, the Miracle Mask w/o them)
+ const TITLE: &str = match option_env!("ZAKURO_GAME_TITLE") {
+     Some(title) => title,
+@@ -56,19 +59,58 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+ 
+ fn main() {
+     let exe = std::env::current_exe().expect("where the program is");
+-    let dir = exe.parent().expect("its folder").to_path_buf();
++    let bin = exe.parent().expect("its folder");
++    let launcher_data = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|path| !path.is_empty());
++    let cache = if launcher_data.is_some() { "cache" } else { "data/cache" };
++    let dir = launcher_data.map(PathBuf::from).unwrap_or_else(|| bin.to_path_buf());
++    let mut cli = std::env::args_os().skip(1).peekable();
++    #[cfg(windows)]
++    if cli.peek().is_some_and(|arg| arg == "--compiler-child") {
++        prepare::compiler_child(bin, cli.skip(1));
++    }
++    let mut preparing = false;
++    let mut copy = None;
++    let mut extra = Vec::new();
++    while let Some(arg) = cli.next() {
++        match arg.to_str() {
++            Some("--prepare") => preparing = true,
++            Some("--game") => {
++                let Some(path) = cli.next() else {
++                    eprintln!("--game needs a path to your decrypted copy");
++                    std::process::exit(2);
++                };
++                copy = Some(PathBuf::from(path));
++            }
++            Some(arg) if arg.starts_with("--game=") => copy = Some(PathBuf::from(&arg[7..])),
++            _ => extra.push(arg),
++        }
++    }
++    if preparing {
++        if !extra.is_empty() {
++            eprintln!("Usage: LaytonMiracleMask --prepare [--game=PATH]");
++            std::process::exit(2);
++        }
++        if let Err(error) = prepare::run(bin, &dir, copy.as_deref()) {
++            eprintln!("{error}");
++            std::process::exit(1);
++        }
++        return;
++    }
+     for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
+         let _ = std::fs::create_dir_all(dir.join(sub));
+     }
+     // (before any thread: Zakuro reads Windows' data places from these, settings and caches go to data\)
+     unsafe {
+         std::env::set_var("APPDATA", dir.join("data"));
+-        std::env::set_var("LOCALAPPDATA", dir.join("data").join("cache"));
++        std::env::set_var("LOCALAPPDATA", dir.join(cache));
+         // local: Linux reads the XDG places instead (settings, data, shader caches), into data/ too
+         if !cfg!(windows) {
+             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+             std::env::set_var("XDG_CONFIG_HOME", dir.join("data"));
+-            std::env::set_var("XDG_CACHE_HOME", dir.join("data").join("cache"));
++            std::env::set_var("XDG_CACHE_HOME", dir.join(cache));
++            if std::env::var_os("RECOMPLAUNCHER_DATA").is_some() {
++                std::env::set_var("XDG_STATE_HOME", dir.join("data"));
++            }
+         }
+         std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
+         std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
+@@ -76,21 +118,40 @@ fn main() {
+         std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
+         std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
+     }
+-    let Some(rom) = rom(&dir) else {
+-        message(&format!("No game in {}.\n\nPut your decrypted copy (.cci or .3ds) there, or run the setup (the installer on Linux) again.", dir.join("game").display()));
++    let selected_title = copy.as_ref().and_then(|path| recomp3ds::rom::Title::load(path).ok())
++        .map(|title| format!("{:016X}", title.program_id()));
++    let explicit = copy.is_some();
++    let Some(rom) = copy.or_else(|| rom(&dir)) else {
++        let text = format!("No game in {}.\n\nUse RecompLauncher Easy Setup, or run this program with --prepare --game=PATH for your decrypted copy.", dir.join("game").display());
++        if std::env::var_os("RECOMPLAUNCHER").as_deref() == Some(OsStr::new("1")) {
++            eprintln!("{text}");
++            std::process::exit(2);
++        }
++        message(&text);
+         return;
+     };
+     let mut args = vec![rom.to_string_lossy().into_owned(), "--data".into(), dir.to_string_lossy().into_owned()];
+     // (the setup names it after the copy's title id; another region's copy has its own)
+     // (dll on Windows, so on Linux)
+     let ext = std::env::consts::DLL_EXTENSION;
+-    let named = dir.join("recompiled").join(format!("{TITLE}.{ext}"));
+-    let lib = if named.is_file() { Some(named) } else { first(&dir.join("recompiled"), ext) };
++    let named = dir.join("recompiled").join(format!("{}.{ext}", selected_title.as_deref().unwrap_or(TITLE)));
++    let lib = if explicit && selected_title.is_none() {
++        None
++    } else if named.is_file() {
++        Some(named)
++    } else if explicit {
++        None
++    } else {
++        first(&dir.join("recompiled"), ext)
++    };
+     if let Some(lib) = lib {
+         args.push("--recompiled".into());
+         args.push(lib.to_string_lossy().into_owned());
+     }
+-    args.extend(std::env::args().skip(1));
++    if std::env::var_os("RECOMPLAUNCHER_MODE").as_deref() == Some(OsStr::new("bigpicture")) {
++        args.push("--fullscreen".into());
++    }
++    args.extend(extra.into_iter().map(|arg| arg.to_string_lossy().into_owned()));
+     zakuro::set_args(args);
+     zakuro::run(None);
+ }
+diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
+new file mode 100644
+index 0000000..8c84c96
+--- /dev/null
++++ b/crates/game/src/prepare.rs
+@@ -0,0 +1,165 @@
++//! Windowless Easy Setup. The same portable program prepares and plays the game.
++
++use std::fs::{self, File};
++use std::io::{self, Read};
++use std::path::Path;
++
++use recomp3ds::build::{self, Event, Options};
++use recomp3ds::compile::Compiler;
++use recomp3ds::rom::Title;
++
++use crate::TITLE;
++
++// Bump this when the recompiler or the data it builds changes.
++const BUILD_VERSION: &str = "1";
++const CHEAT: &str = "[60 FPS]\n*citra_enabled\n004258A0 00000101\n";
++
++pub fn run(bin: &Path, data: &Path, input: Option<&Path>) -> Result<(), String> {
++    // Both readers detect the container by its header, including a decrypted CIA.
++    let kept = data.join("game/game.3ds");
++    let stamp = data.join("prepared-version");
++    let work = data.join("cache/prepare");
++    let lib = data.join("recompiled").join(format!("{TITLE}.{}", std::env::consts::DLL_EXTENSION));
++    // RecompLauncher can kill the entire process tree, so a cancelled run may leave scratch files.
++    remove_work(&work).map_err(|err| format!("Could not clean previous build files: {err}"))?;
++    println!("progress 0.02 Checking the game copy");
++    let source = input.unwrap_or(&kept);
++    let check = |path: &Path| {
++        let title = Title::load(path).map_err(|err| format!("Choose a readable, decrypted 3DS copy. {err}"))?;
++        if format!("{:016X}", title.program_id()) != TITLE {
++            return Err("Choose the European edition of Professor Layton and the Miracle Mask.".to_owned());
++        }
++        Ok(())
++    };
++    check(source).map_err(|err| {
++        if input.is_some() { format!("wrong-input game {err}") } else { err }
++    })?;
++
++    let same_copy = source == kept || kept.is_file() && same_file_contents(source, &kept).unwrap_or(false);
++    if same_copy && lib.is_file() && fs::read_to_string(&stamp).as_deref().ok() == Some(BUILD_VERSION) {
++        println!("progress 1 Already built");
++        return Ok(());
++    }
++
++    fs::create_dir_all(work.join("data/3dsrecomp")).map_err(fs_error)?;
++    let hints = data.join("recompiled").join(format!("{TITLE}.hints"));
++    if hints.is_file() && same_copy {
++        fs::copy(&hints, work.join("data/3dsrecomp").join(hints.file_name().unwrap())).map_err(fs_error)?;
++    }
++    // This process only prepares. The compiler, its temp files and its caches all stay in scratch.
++    unsafe {
++        for name in ["APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
++            std::env::set_var(name, work.join("data"));
++        }
++        for name in ["LOCALAPPDATA", "XDG_CACHE_HOME", "TMPDIR", "TEMP", "TMP"] {
++            std::env::set_var(name, &work);
++        }
++        std::env::set_var("ZIG_GLOBAL_CACHE_DIR", work.join("zig-global"));
++        std::env::set_var("ZIG_LOCAL_CACHE_DIR", work.join("zig-local"));
++    }
++    let bundled = bundled_zig(bin);
++    let compiler = if !bundled.is_file() {
++        Compiler::find()
++    } else if cfg!(windows) {
++        Some(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-child"]))
++    } else {
++        Some(Compiler::new(bundled, &["cc"]))
++    };
++    let compiler = compiler.ok_or("No C compiler found. Extract the complete release or set CC to a working C compiler.")?;
++    let staged_rom = work.join("game.3ds");
++    let rom = if same_copy {
++        &kept
++    } else {
++        println!("progress 0.05 Keeping a copy for future updates");
++        fs::copy(source, &staged_rom).map_err(fs_error)?;
++        &staged_rom
++    };
++    println!("progress 0.1 Analyzing the game");
++    let out = work.join("out");
++    let options = Options { dir: Some(&out), compiler: Some(compiler), ..Options::default() };
++    let built = build::build(rom, &options, &|event| match event {
++        Event::Generated { .. } => println!("progress 0.2 Compiling native code"),
++        Event::Compiled { done, total } => println!("progress {:.3} Compiling native code ({done}/{total})", 0.2 + 0.7 * done as f32 / total.max(1) as f32),
++        Event::Built { .. } => println!("progress 0.92 Installing the compiled library"),
++        Event::Note(note) => println!("{note}"),
++        Event::Installed(_) => (),
++    })?;
++
++    // Install only complete files. Until the final stamp is written, a retry builds again.
++    fs::create_dir_all(kept.parent().unwrap()).map_err(fs_error)?;
++    fs::create_dir_all(lib.parent().unwrap()).map_err(fs_error)?;
++    fs::create_dir_all(data.join("cheats")).map_err(fs_error)?;
++    let cheat = data.join("cheats").join(format!("{TITLE}.txt"));
++    if !cheat.exists() {
++        fs::write(work.join("cheat.txt"), CHEAT).map_err(fs_error)?;
++        fs::rename(work.join("cheat.txt"), cheat).map_err(fs_error)?;
++    }
++    if stamp.exists() {
++        fs::remove_file(&stamp).map_err(fs_error)?;
++    }
++    fs::rename(built, &lib).map_err(fs_error)?;
++    if !same_copy {
++        fs::rename(staged_rom, kept).map_err(fs_error)?;
++        if hints.exists() {
++            fs::remove_file(hints).map_err(fs_error)?;
++        }
++    }
++    fs::write(work.join("prepared-version"), BUILD_VERSION).map_err(fs_error)?;
++    fs::rename(work.join("prepared-version"), stamp).map_err(fs_error)?;
++    remove_work(&work).map_err(fs_error)?;
++    println!("progress 1 Ready to play");
++    Ok(())
++}
++
++fn remove_work(path: &Path) -> io::Result<()> {
++    match fs::remove_dir_all(path) {
++        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
++        result => result,
++    }
++}
++
++fn bundled_zig(bin: &Path) -> std::path::PathBuf {
++    bin.join("tools/zig").join(if cfg!(windows) { "zig.exe" } else { "zig" })
++}
++
++#[cfg(windows)]
++pub fn compiler_child(bin: &Path, args: impl Iterator<Item = std::ffi::OsString>) -> ! {
++    use std::os::windows::process::CommandExt;
++
++    // Zig is a console program. Recompiling from the GUI must not open a console per C file.
++    let status = std::process::Command::new(bundled_zig(bin))
++        .arg("cc")
++        .args(args)
++        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
++        .status();
++    match status {
++        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
++        Err(err) => {
++            eprintln!("Could not run the bundled C compiler: {err}");
++            std::process::exit(1);
++        }
++    }
++}
++
++fn fs_error(err: io::Error) -> String {
++    format!("Could not prepare the game's data folder: {err}")
++}
++
++fn same_file_contents(a: &Path, b: &Path) -> io::Result<bool> {
++    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
++    let mut remaining = a.metadata()?.len();
++    if remaining != b.metadata()?.len() {
++        return Ok(false);
++    }
++    let (mut lhs, mut rhs) = (vec![0; 65536], vec![0; 65536]);
++    while remaining != 0 {
++        let size = remaining.min(lhs.len() as u64) as usize;
++        a.read_exact(&mut lhs[..size])?;
++        b.read_exact(&mut rhs[..size])?;
++        if lhs[..size] != rhs[..size] {
++            return Ok(false);
++        }
++        remaining -= size as u64;
++    }
++    Ok(true)
++}
+diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
+index c63b664..88a7629 100644
+--- a/crates/zakuro/src/lib.rs
++++ b/crates/zakuro/src/lib.rs
+@@ -1456,6 +1456,10 @@ impl App {
+     /// puts games in line to recompile after the ones already there, each getting its turn once the one b4 it is done
+     /// download says the player agreed to download a compiler if there's none
+     fn recompile(&mut self, games: Vec<Wanted>, download: bool) {
++        if std::env::var("RECOMPLAUNCHER").as_deref() == Ok("1") {
++            self.menus.message = Some("Use RecompLauncher to rebuild this game.".into());
++            return;
++        }
+         self.download_compiler = download;
+         if self.toolchain(&games).is_none() {
+             return;
