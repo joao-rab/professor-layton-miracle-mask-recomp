@@ -1,0 +1,79 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Professor Layton and the Miracle Mask Recomp",
+  "repo": "joao-rab/professor-layton-miracle-mask-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your decrypted European 3DS copy (.3ds, .cci, .cxi or .cia)",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "cia"] }],
+      "check": { "ids": ["00040000000A8600"] }
+    }
+  ],
+  "start": { "program": ["LaytonMiracleMask.exe", "LaytonMiracleMask-linux-x64.AppImage", "AppRun"] },
+  "prepare": {
+    "program": ["LaytonMiracleMask.exe", "LaytonMiracleMask-linux-x64.AppImage", "AppRun"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Recompiling your 3DS copy",
+    "done": ["{data}/prepared-version", "{data}/game/game.3ds"],
+    "keeps_copy": true
+  },
+  "config": [{ "format": "toml", "file": [{ "path": "{data}/data/zakuro/settings.toml" }] }],
+  "settings": [
+    {
+      "id": "layout",
+      "label": "Screen layout",
+      "group": "Display",
+      "defaults": { "layout": "\"stacked\"" },
+      "choices": [
+        { "label": "Top over bottom", "set": { "layout": "\"stacked\"" } },
+        { "label": "Side by side", "set": { "layout": "\"side_by_side\"" } },
+        { "label": "Large top screen", "set": { "layout": "\"large_top\"" } },
+        { "label": "Top screen only", "set": { "layout": "\"top_only\"" } },
+        { "label": "Bottom screen only", "set": { "layout": "\"bottom_only\"" } }
+      ]
+    },
+    {
+      "id": "fullscreen",
+      "label": "Window mode",
+      "group": "Display",
+      "defaults": { "fullscreen": "false" },
+      "choices": [
+        { "label": "Windowed", "set": { "fullscreen": "false" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } }
+      ]
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "group": "Graphics",
+      "help": "Higher resolutions make 3D scenes sharper and need more GPU power.",
+      "when": { "hardware_rasterizer": "true" },
+      "defaults": { "resolution": "3", "hardware_rasterizer": "true" },
+      "choices": [
+        { "label": "1× (3DS)", "set": { "resolution": "1" } },
+        { "label": "2×", "set": { "resolution": "2" } },
+        { "label": "3×", "set": { "resolution": "3" } },
+        { "label": "4×", "set": { "resolution": "4" } }
+      ]
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Audio",
+      "defaults": { "volume": "1.0" },
+      "slider": { "key": "volume", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" }
+    }
+  ],
+  "saves": ["{data}/saves", "{data}/states", "{data}/data/zakuro/settings.toml"],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "mods": [{ "path": "{data}/textures" }]
+  },
+  "actions": [{ "id": "mods", "label": "Open Mods Folder", "open": "mods" }],
+  "exit_codes": { "2": "Set up your decrypted European copy from the game's page." },
+  "system": { "windows": { "version": "10" }, "linux": { "glibc": "2.35" } }
+}
