@@ -239,7 +239,7 @@ This writes `LaytonMiracleMask-Setup.exe` to the kit's root; keep the `files` fo
 
 ## Packaging a release
 
-Set the version in `kit/setup/setup.c` (`KIT_VERSION`, shown in the setup's header) and build the Windows setup as above. The Windows release is a ZIP with `LaytonMiracleMask-Setup.exe`, the `files` folder, `README.md` and `LICENSE`. The **Linux AppImage** GitHub Actions workflow ([linux-appimage.yml](.github/workflows/linux-appimage.yml)) builds the Linux installer on every push that changes `kit/`, checks it, and uploads it as an artifact. On a version tag (`v1.0`…) it attaches the AppImage and the tarball to that tag's release. To build it locally on Linux, build the game program and 3dsrecomp, then run `sh kit/linux/package.sh <LaytonMiracleMask> <3dsrecomp> vX.Y dist`.
+Set the version in `kit/setup/setup.c` (`KIT_VERSION`, shown in the setup's header) and `kit/setup/setup.rc` (Windows executable metadata). The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks a Linux preview when a push changes `kit/`. A version tag such as `v1.0` builds the Windows ZIP, Linux AppImage and Linux tarball from the same tagged commit, then attaches all three to a release draft for review. The Windows ZIP contains `LaytonMiracleMask-Setup.exe`, the `files` folder, `README.md` and `LICENSE`. To package locally on Linux, build the game program and 3dsrecomp, then run `sh kit/linux/package.sh <LaytonMiracleMask> <3dsrecomp> vX.Y dist`.
 
 ## Credits
 

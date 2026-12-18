@@ -1,7 +1,7 @@
 # Builds the Linux installer (AppImage and tarball): Zakuro 0.2.33 with kit/zakuro-local.patch (the game program,
 # zakuro-game) and 3dsrecomp at the commit Zakuro pins, packed by kit/linux/package.sh. Built on Ubuntu 22.04 so the
-# programs run on systems as new as it or newer. On a version tag the files are attached to that tag's release.
-name: Linux AppImage
+# programs run on systems as new as it or newer. A version tag also builds Windows and stages both kits in a release draft.
+name: PC kits
 
 on:
   push:
@@ -18,7 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   ZAKURO_REPO: https://github.com/fearkov/zakuro.git
@@ -127,19 +127,98 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      # the release's text is docs/releases/<tag>.md, a line pointing to the README when there is none
+  windows:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TARGET: x86_64-pc-windows-gnu
+      SDL_VERSION: '3.4.16'
+      SDL_ARCHIVE_SHA256: 9828bb735cf8a007bcf0ac5aa9f01f3fcb54b7ca67c932e775c905c5d5053a60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Windows cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64
+          rustup update stable
+          rustup target add --toolchain stable "$TARGET"
+
+      - name: Build the launcher and recompiler
+        run: |
+          git clone "$ZAKURO_REPO" "$RUNNER_TEMP/zakuro"
+          git -C "$RUNNER_TEMP/zakuro" checkout "$ZAKURO_COMMIT"
+          git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
+          cd "$RUNNER_TEMP/zakuro"
+          RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
+            cargo +stable build --release --target "$TARGET" -p zakuro-game
+
+          git clone "$RECOMP_REPO" "$RUNNER_TEMP/3dsrecomp"
+          cd "$RUNNER_TEMP/3dsrecomp"
+          git checkout "$RECOMP_COMMIT"
+          RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
+            cargo +stable build --release --target "$TARGET" --bin 3dsrecomp
+
+      - name: Package and check the Windows installer
+        run: |
+          GAME_EXE="$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" sh kit/setup/build_setup.sh
+          archive="$RUNNER_TEMP/SDL3-devel-$SDL_VERSION-mingw.zip"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-devel-$SDL_VERSION-mingw.zip"
+          echo "$SDL_ARCHIVE_SHA256  $archive" | sha256sum -c -
+
+          package="$EXE-$GITHUB_REF_NAME-windows-x64"
+          mkdir -p "dist/$package/files"
+          cp "$EXE-Setup.exe" README.md LICENSE "dist/$package/"
+          cp "$RUNNER_TEMP/zakuro/LICENSE" "dist/$package/files/Zakuro-LICENSE.txt"
+          cp "files/SDL3-LICENSE.txt" "$RUNNER_TEMP/3dsrecomp/target/$TARGET/release/3dsrecomp.exe" "dist/$package/files/"
+          unzip -p "$archive" "SDL3-$SDL_VERSION/x86_64-w64-mingw32/bin/SDL3.dll" > "dist/$package/files/SDL3.dll"
+          for binary in "dist/$package/$EXE-Setup.exe" "dist/$package/files/3dsrecomp.exe" "dist/$package/files/SDL3.dll"; do
+            file "$binary" | grep -F 'x86-64'
+          done
+          (cd dist && zip -qr "$package.zip" "$package" && unzip -t "$package.zip")
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.EXE }}-${{ github.ref_name }}-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.EXE }}-${{ github.ref_name }}-*-x64
+          path: dist
+          merge-multiple: true
+
       - name: Release notes
-        if: github.ref_type == 'tag'
         run: |
           notes="docs/releases/$GITHUB_REF_NAME.md"
           [ -f "$notes" ] || printf 'See the [README](%s/%s#readme).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" > "$notes"
 
-      - name: Attach to the release
-        if: github.ref_type == 'tag'
+      - name: Stage the release
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
           body_path: docs/releases/${{ github.ref_name }}.md
+          draft: true
+          fail_on_unmatched_files: true
           files: |
-            dist/*.AppImage
-            dist/*.tar.gz
+            dist/${{ env.EXE }}-${{ github.ref_name }}-windows-x64.zip
+            dist/${{ env.EXE }}-${{ github.ref_name }}-linux-x64.AppImage
+            dist/${{ env.EXE }}-${{ github.ref_name }}-linux-x64.tar.gz

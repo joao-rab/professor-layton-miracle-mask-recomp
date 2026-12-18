@@ -65,10 +65,10 @@ index 0000000..d1ec68d
 +zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
 new file mode 100644
-index 0000000..db7a01f
+index 0000000..3e08157
 --- /dev/null
 +++ b/crates/game/src/main.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,111 @@
 +//! local: Professor Layton and the Miracle Mask as a program of its own. It opens the game straight away (no library),
 +//! with the code 3dsrecomp compiled on the player's machine (recompiled\<title id>.dll, .so on Linux, made by the setup), and keeps
 +//! everything in folders beside it, nothing in AppData:
@@ -102,6 +102,11 @@ index 0000000..db7a01f
 +const PROJECT: &str = match option_env!("ZAKURO_PROJECT_URL") {
 +    Some(url) => url,
 +    None => "https://github.com/joao-rab/professor-layton-miracle-mask-recomp",
++};
++// whose the frame rate code is, for Help: reshiban (the Miracle Mask's), reshiban-engine (found from it), or made for the kit
++const FPS_CREDIT: &str = match option_env!("ZAKURO_FPS_CREDIT") {
++    Some(credit) => credit,
++    None => "reshiban",
 +};
 +
 +fn first(dir: &Path, ext: &str) -> Option<PathBuf> {
@@ -140,6 +145,7 @@ index 0000000..db7a01f
 +        std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
 +        std::env::set_var("ZAKURO_KIT_VERSION", VERSION);
 +        std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
++        std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
 +    }
 +    let Some(rom) = rom(&dir) else {
 +        message(&format!("No game in {}.\n\nPut your decrypted copy (.cci or .3ds) there, or run the setup (the installer on Linux) again.", dir.join("game").display()));
@@ -750,10 +756,10 @@ index c35a919..9aca4b7 100644
      }
 diff --git a/crates/zakuro/src/i18n.rs b/crates/zakuro/src/i18n.rs
 new file mode 100644
-index 0000000..971cd3c
+index 0000000..2d59dc0
 --- /dev/null
 +++ b/crates/zakuro/src/i18n.rs
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,603 @@
 +//! local: the menus' languages, the same as the kits' setups have. English is written in the code, each string is looked up
 +//! by it in TABLE, and one missing there shows in English. The language changes at once: the menus look it up each frame.
 +
@@ -872,13 +878,13 @@ index 0000000..971cd3c
 +    ["Blow into the mic, held", "Soprar no microfone (segurar)", "Soplar al micrófono (mantener)", "Souffler dans le micro (maintenir)", "Ins Mikrofon pusten (halten)", "Soffia nel microfono (tieni premuto)", "マイクに息を吹く（長押し）"],
 +    // the help window
 +    ["Back", "Voltar", "Volver", "Retour", "Zurück", "Indietro", "戻る"],
-+    ["{game} runs natively on this PC: the game's code was recompiled from your own copy into a program for this computer, and Zakuro plays the part of the rest of the 3DS around it, at 60 frames a second.",
-+     "{game} roda nativamente neste PC: o código do jogo foi recompilado a partir da sua própria cópia em um programa para este computador, e o Zakuro faz o papel do resto do 3DS em volta dele, a 60 quadros por segundo.",
-+     "{game} se ejecuta de forma nativa en este PC: el código del juego se recompiló a partir de tu propia copia en un programa para este ordenador, y Zakuro hace el papel del resto de la 3DS a su alrededor, a 60 fotogramas por segundo.",
-+     "{game} tourne nativement sur ce PC : le code du jeu a été recompilé à partir de votre propre copie en un programme pour cet ordinateur, et Zakuro joue le rôle du reste de la 3DS autour de lui, à 60 images par seconde.",
-+     "{game} läuft nativ auf diesem PC: Der Code des Spiels wurde aus deiner eigenen Kopie in ein Programm für diesen Computer rekompiliert, und Zakuro übernimmt den Rest des 3DS drumherum, mit 60 Bildern pro Sekunde.",
-+     "{game} gira in modo nativo su questo PC: il codice del gioco è stato ricompilato dalla tua copia in un programma per questo computer, e Zakuro fa la parte del resto del 3DS intorno a esso, a 60 fotogrammi al secondo.",
-+     "{game} はこのPCでネイティブに動作します。ゲームのコードはあなた自身のコピーからこのコンピューター用のプログラムに再コンパイルされ、残りの3DSの役割はZakuroが毎秒60フレームで担います。"],
++    ["{game} runs natively on this PC: the game's code was recompiled from your own copy into a program for this computer, and Zakuro plays the part of the rest of the 3DS around it.",
++     "{game} roda nativamente neste PC: o código do jogo foi recompilado a partir da sua própria cópia em um programa para este computador, e o Zakuro faz o papel do resto do 3DS em volta dele.",
++     "{game} se ejecuta de forma nativa en este PC: el código del juego se recompiló a partir de tu propia copia en un programa para este ordenador, y Zakuro hace el papel del resto de la 3DS a su alrededor.",
++     "{game} tourne nativement sur ce PC : le code du jeu a été recompilé à partir de votre propre copie en un programme pour cet ordinateur, et Zakuro joue le rôle du reste de la 3DS autour de lui.",
++     "{game} läuft nativ auf diesem PC: Der Code des Spiels wurde aus deiner eigenen Kopie in ein Programm für diesen Computer rekompiliert, und Zakuro übernimmt den Rest des 3DS drumherum.",
++     "{game} gira in modo nativo su questo PC: il codice del gioco è stato ricompilato dalla tua copia in un programma per questo computer, e Zakuro fa la parte del resto del 3DS intorno a esso.",
++     "{game} はこのPCでネイティブに動作します。ゲームのコードはあなた自身のコピーからこのコンピューター用のプログラムに再コンパイルされ、残りの3DSの役割はZakuroが担います。"],
 +    ["Settings, cheats and save states are in this menu, and the shortcuts on the right of it work while playing. Everything the game keeps (saves, states, settings, logs) stays in the folder it was installed to.",
 +     "Configurações, cheats e save states ficam neste menu, e os atalhos à direita dele funcionam durante o jogo. Tudo o que o jogo guarda (saves, estados, configurações, registros) fica na pasta onde ele foi instalado.",
 +     "Los ajustes, los trucos y los estados guardados están en este menú, y los atajos a su derecha funcionan mientras juegas. Todo lo que guarda el juego (partidas, estados, ajustes, registros) se queda en la carpeta donde se instaló.",
@@ -897,13 +903,34 @@ index 0000000..971cd3c
 +    ["Open the project's page", "Abrir a página do projeto", "Abrir la página del proyecto", "Ouvrir la page du projet", "Projektseite öffnen", "Apri la pagina del progetto", "プロジェクトのページを開く"],
 +    ["Open the logs folder", "Abrir a pasta de registros", "Abrir la carpeta de registros", "Ouvrir le dossier des journaux", "Protokollordner öffnen", "Apri la cartella dei registri", "ログフォルダーを開く"],
 +    ["Credits", "Créditos", "Créditos", "Crédits", "Mitwirkende", "Riconoscimenti", "クレジット"],
-+    ["Zakuro runs the game, 3dsrecomp recompiled it, and the 60 FPS code is Reshiban's, based on Hazerou's work. The kit is free software under the GPL-3.0; Zakuro and 3dsrecomp are MIT-licensed.",
-+     "O Zakuro roda o jogo, o 3dsrecomp o recompilou, e o código de 60 FPS é do Reshiban, baseado no trabalho do Hazerou. O kit é software livre sob a GPL-3.0; o Zakuro e o 3dsrecomp usam a licença MIT.",
-+     "Zakuro ejecuta el juego, 3dsrecomp lo recompiló y el código de 60 FPS es de Reshiban, basado en el trabajo de Hazerou. El kit es software libre bajo la GPL-3.0; Zakuro y 3dsrecomp usan la licencia MIT.",
-+     "Zakuro fait tourner le jeu, 3dsrecomp l’a recompilé, et le code 60 FPS est de Reshiban, d’après le travail de Hazerou. Le kit est un logiciel libre sous GPL-3.0 ; Zakuro et 3dsrecomp sont sous licence MIT.",
-+     "Zakuro führt das Spiel aus, 3dsrecomp hat es rekompiliert, und der 60-FPS-Code stammt von Reshiban, nach der Arbeit von Hazerou. Das Kit ist freie Software unter der GPL-3.0; Zakuro und 3dsrecomp stehen unter der MIT-Lizenz.",
-+     "Zakuro esegue il gioco, 3dsrecomp lo ha ricompilato e il codice a 60 FPS è di Reshiban, basato sul lavoro di Hazerou. Il kit è software libero sotto GPL-3.0; Zakuro e 3dsrecomp sono sotto licenza MIT.",
-+     "ゲームを動かすのはZakuro、再コンパイルしたのは3dsrecomp、60 FPSコードはHazerou氏の成果を基にしたReshiban氏によるものです。このキットはGPL-3.0のフリーソフトウェアで、Zakuroと3dsrecompはMITライセンスです。"],
++    ["Zakuro runs the game and 3dsrecomp recompiled it. The kit is free software under the GPL-3.0; Zakuro and 3dsrecomp are MIT-licensed.",
++     "O Zakuro roda o jogo e o 3dsrecomp o recompilou. O kit é software livre sob a GPL-3.0; o Zakuro e o 3dsrecomp usam a licença MIT.",
++     "Zakuro ejecuta el juego y 3dsrecomp lo recompiló. El kit es software libre bajo la GPL-3.0; Zakuro y 3dsrecomp usan la licencia MIT.",
++     "Zakuro fait tourner le jeu et 3dsrecomp l’a recompilé. Le kit est un logiciel libre sous GPL-3.0 ; Zakuro et 3dsrecomp sont sous licence MIT.",
++     "Zakuro führt das Spiel aus und 3dsrecomp hat es rekompiliert. Das Kit ist freie Software unter der GPL-3.0; Zakuro und 3dsrecomp stehen unter der MIT-Lizenz.",
++     "Zakuro esegue il gioco e 3dsrecomp lo ha ricompilato. Il kit è software libero sotto GPL-3.0; Zakuro e 3dsrecomp sono sotto licenza MIT.",
++     "ゲームを動かすのはZakuro、再コンパイルしたのは3dsrecompです。このキットはGPL-3.0のフリーソフトウェアで、Zakuroと3dsrecompはMITライセンスです。"],
++    ["The 60 FPS code is Reshiban's, based on Hazerou's work.",
++     "O código de 60 FPS é do Reshiban, baseado no trabalho do Hazerou.",
++     "El código de 60 FPS es de Reshiban, basado en el trabajo de Hazerou.",
++     "Le code 60 FPS est de Reshiban, d’après le travail de Hazerou.",
++     "Der 60-FPS-Code stammt von Reshiban, nach der Arbeit von Hazerou.",
++     "Il codice a 60 FPS è di Reshiban, basato sul lavoro di Hazerou.",
++     "60 FPSコードはHazerou氏の成果を基にしたReshiban氏によるものです。"],
++    ["The 60 FPS code was found from Reshiban's code for the Miracle Mask, which has the same engine.",
++     "O código de 60 FPS foi encontrado a partir do código do Reshiban para o Miracle Mask, que tem a mesma engine.",
++     "El código de 60 FPS se encontró a partir del código de Reshiban para Miracle Mask, que usa el mismo motor.",
++     "Le code 60 FPS a été trouvé à partir du code de Reshiban pour Miracle Mask, qui a le même moteur.",
++     "Der 60-FPS-Code wurde aus Reshibans Code für Miracle Mask gewonnen, das dieselbe Engine hat.",
++     "Il codice a 60 FPS è stato trovato a partire dal codice di Reshiban per Miracle Mask, che ha lo stesso motore.",
++     "60 FPSコードは、同じエンジンを使うMiracle Mask向けのReshiban氏のコードを基に見つけたものです。"],
++    ["The frame rate code was made for this kit.",
++     "O código de taxa de quadros foi feito para este kit.",
++     "El código de fotogramas por segundo se hizo para este kit.",
++     "Le code de fréquence d’images a été écrit pour ce kit.",
++     "Der Bildraten-Code wurde für dieses Kit geschrieben.",
++     "Il codice della frequenza dei fotogrammi è stato scritto per questo kit.",
++     "フレームレートのコードはこのキットのために作られました。"],
 +    ["The details and the end of the log are copied. Paste them in your report and say what happens.",
 +     "Os dados e o fim do registro foram copiados. Cole-os no seu relatório e diga o que acontece.",
 +     "Se copiaron los datos y el final del registro. Pégalos en tu informe y cuenta qué ocurre.",
@@ -1185,6 +1212,36 @@ index 0000000..971cd3c
 +    ["Microphone", "Microfone", "Micrófono", "Micro", "Mikrofon", "Microfono", "マイク"],
 +    ["M blows into it", "M sopra nele", "M sopla en él", "M souffle dedans", "M pustet hinein", "M ci soffia dentro", "Mで息を吹く"],
 +    ["What the console's microphone hears. Holding M blows into it either way, for games that ask you to.", "O que o microfone do console ouve. Segurar M sopra nele de qualquer forma, para jogos que pedem isso.", "Lo que oye el micrófono de la consola. Mantener M sopla en él igualmente, para los juegos que lo piden.", "Ce qu’entend le micro de la console. Maintenir M souffle dedans dans tous les cas, pour les jeux qui le demandent.", "Was das Mikrofon der Konsole hört. M gedrückt halten pustet in jedem Fall hinein, für Spiele, die das verlangen.", "Cosa sente il microfono della console. Tenere premuto M ci soffia dentro in ogni caso, per i giochi che lo chiedono.", "本体のマイクが拾う音。どちらの場合も、Mを押し続けると息を吹きかけたことになります（求めるゲーム用）。"],
++    // Dragon Quest VIII's own
++    ["Frame rate", "Taxa de quadros", "Fotogramas por segundo", "Fréquence d’images", "Bildrate", "Frequenza dei fotogrammi", "フレームレート"],
++    ["frames a second", "quadros por segundo", "fotogramas por segundo", "images par seconde", "Bilder pro Sekunde", "fotogrammi al secondo", "毎秒のフレーム数"],
++    ["How many frames a second the game runs at, its movement and animations kept at the original speed. Above your monitor's refresh rate the extra frames aren't shown. Battles and busy places may not keep up above 60. Turn off any 60 FPS cheat of your own for it.",
++     "Quantos quadros por segundo o jogo roda, com movimento e animações na velocidade original. Acima da taxa de atualização do seu monitor, os quadros extras não aparecem. Batalhas e lugares movimentados podem não acompanhar acima de 60. Desligue qualquer cheat de 60 FPS seu para usar isto.",
++     "Cuántos fotogramas por segundo va el juego, con el movimiento y las animaciones a la velocidad original. Por encima de la frecuencia de tu monitor, los fotogramas extra no se ven. Las batallas y los lugares concurridos pueden no aguantar por encima de 60. Desactiva cualquier truco de 60 FPS tuyo para usarlo.",
++     "Le nombre d’images par seconde du jeu, mouvements et animations gardant leur vitesse d’origine. Au-delà de la fréquence de votre écran, les images en plus ne s’affichent pas. Les combats et les lieux chargés peuvent ne pas suivre au-delà de 60. Désactivez tout code 60 FPS à vous pour l’utiliser.",
++     "Mit wie vielen Bildern pro Sekunde das Spiel läuft, Bewegung und Animationen in Originalgeschwindigkeit. Über der Bildwiederholrate deines Monitors werden die zusätzlichen Bilder nicht gezeigt. Kämpfe und belebte Orte kommen über 60 eventuell nicht mit. Schalte dafür eigene 60-FPS-Cheats aus.",
++     "Quanti fotogrammi al secondo fa il gioco, con movimenti e animazioni alla velocità originale. Oltre la frequenza del tuo monitor i fotogrammi in più non si vedono. Le battaglie e i luoghi affollati potrebbero non reggere oltre 60. Disattiva eventuali trucchi a 60 FPS tuoi per usarlo.",
++     "ゲームを毎秒何フレームで動かすか。動きやアニメーションは元の速さのままです。モニターのリフレッシュレートを超えた分は表示されません。戦闘や混み合った場所では60を超えると追いつかないことがあります。使うときは自分で入れた60 FPSチートをオフにしてください。"],
++    ["Right stick: invert horizontal", "Analógico direito: inverter horizontal", "Stick derecho: invertir horizontal", "Stick droit : inverser l’horizontale", "Rechter Stick: horizontal umkehren", "Stick destro: inverti orizzontale", "右スティック：左右反転"],
++    ["D-pad", "Direcional", "Cruceta", "Croix", "Steuerkreuz", "Croce", "十字ボタン"],
++    ["The right stick presses the D-pad too (Dragon Quest VIII turns its camera with it). This swaps its left and right.",
++     "O analógico direito também aperta o direcional (o Dragon Quest VIII gira a câmera com ele). Isto troca a esquerda e a direita.",
++     "El stick derecho también pulsa la cruceta (Dragon Quest VIII gira la cámara con ella). Esto intercambia izquierda y derecha.",
++     "Le stick droit appuie aussi sur la croix (Dragon Quest VIII tourne la caméra avec). Ceci inverse la gauche et la droite.",
++     "Der rechte Stick drückt auch das Steuerkreuz (Dragon Quest VIII dreht damit die Kamera). Das tauscht links und rechts.",
++     "Lo stick destro preme anche la croce (Dragon Quest VIII ci gira la telecamera). Questo scambia sinistra e destra.",
++     "右スティックは十字ボタンとしても働きます（Dragon Quest VIIIはこれでカメラを回します）。左右を入れ替えます。"],
++    ["Right stick: invert vertical", "Analógico direito: inverter vertical", "Stick derecho: invertir vertical", "Stick droit : inverser la verticale", "Rechter Stick: vertikal umkehren", "Stick destro: inverti verticale", "右スティック：上下反転"],
++    ["Swaps the right stick's up and down on the D-pad.", "Troca o cima e o baixo do analógico direito no direcional.", "Intercambia arriba y abajo del stick derecho en la cruceta.", "Inverse le haut et le bas du stick droit sur la croix.", "Tauscht oben und unten des rechten Sticks auf dem Steuerkreuz.", "Scambia su e giù dello stick destro sulla croce.", "十字ボタンとしての右スティックの上下を入れ替えます。"],
++    ["CPU clock", "Clock da CPU", "Reloj de la CPU", "Horloge du CPU", "CPU-Takt", "Clock della CPU", "CPUクロック"],
++    ["an overclock", "um overclock", "un overclock", "un overclock", "eine Übertaktung", "un overclock", "オーバークロック"],
++    ["Lets the console's CPU do more between two refreshes, like Citra's clock setting: games that slow down where there's a lot going on (battles, busy places, a higher frame rate) keep their speed. Only the recompiled code runs faster. Higher costs your PC more, and a game that times itself by how much its CPU gets done could act up; 100% is the console's.",
++     "Deixa a CPU do console fazer mais entre duas atualizações, como a opção de clock do Citra: jogos que ficam lentos quando há muita coisa acontecendo (batalhas, lugares movimentados, taxa de quadros maior) mantêm a velocidade. Só o código recompilado roda mais rápido. Mais alto exige mais do seu PC, e um jogo que se cronometra pelo trabalho da CPU pode se comportar mal; 100% é o do console.",
++     "Deja que la CPU de la consola haga más entre dos refrescos, como el ajuste de reloj de Citra: los juegos que se ralentizan cuando pasan muchas cosas (batallas, lugares concurridos, más fotogramas por segundo) mantienen su velocidad. Solo el código recompilado va más rápido. Más alto exige más a tu PC, y un juego que se cronometra por el trabajo de su CPU podría fallar; 100% es el de la consola.",
++     "Laisse le CPU de la console en faire plus entre deux rafraîchissements, comme le réglage d’horloge de Citra : les jeux qui ralentissent quand il se passe beaucoup de choses (combats, lieux chargés, fréquence d’images plus haute) gardent leur vitesse. Seul le code recompilé va plus vite. Plus haut demande plus à votre PC, et un jeu qui se cadence sur le travail de son CPU pourrait mal se comporter ; 100 % est celui de la console.",
++     "Lässt die CPU der Konsole zwischen zwei Bildwechseln mehr tun, wie Citras Takteinstellung: Spiele, die bei viel Betrieb langsamer werden (Kämpfe, belebte Orte, höhere Bildrate), halten ihr Tempo. Nur der rekompilierte Code läuft schneller. Höher kostet deinen PC mehr, und ein Spiel, das sich nach der Arbeit seiner CPU taktet, könnte sich seltsam verhalten; 100 % ist der der Konsole.",
++     "Lascia che la CPU della console faccia di più tra due aggiornamenti, come l’impostazione del clock di Citra: i giochi che rallentano quando succedono molte cose (battaglie, luoghi affollati, più fotogrammi al secondo) mantengono la velocità. Solo il codice ricompilato va più veloce. Più alto chiede di più al tuo PC, e un gioco che si cronometra sul lavoro della sua CPU potrebbe comportarsi male; 100% è quello della console.",
++     "Citraのクロック設定のように、本体のCPUが2回の更新の間により多く処理できるようにします。処理が多い場面（戦闘、混み合った場所、高いフレームレート）で遅くなるゲームも速度を保てます。速くなるのは再コンパイルされたコードだけです。高くするほどPCの負荷が増え、CPUの処理量で時間を計るゲームは誤動作することがあります。100%が本体と同じです。"],
 +    // Sound
 +    ["Volume", "Volume", "Volumen", "Volume", "Lautstärke", "Volume", "音量"],
 +    ["How loud the game is.", "O volume do jogo.", "El volumen del juego.", "Le volume du jeu.", "Wie laut das Spiel ist.", "Il volume del gioco.", "ゲームの音量。"],
@@ -2644,7 +2701,7 @@ index 8a5163d..6253371 100644
 +    }
 +}
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..6b20ea1 100644
+index d3478f8..fbf5481 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -9,6 +9,8 @@ use winit::keyboard::KeyCode;
@@ -2927,7 +2984,7 @@ index d3478f8..6b20ea1 100644
                  }
                  for job in jobs.iter().filter(|job| !job.stage().finished()) {
                      ui.separator();
-@@ -508,14 +588,86 @@ impl Menus {
+@@ -508,14 +588,92 @@ impl Menus {
                      ui.label(RichText::new(format!("{waiting} more waiting to recompile")).weak());
                  }
              });
@@ -2966,7 +3023,7 @@ index d3478f8..6b20ea1 100644
 +                ui.add_space(4.0);
 +                egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room.min(460.0)).show(ui, |ui| {
 +                    ui.set_width(ui.available_width());
-+                    ui.label(trf("{game} runs natively on this PC: the game's code was recompiled from your own copy into a program for this computer, and Zakuro plays the part of the rest of the 3DS around it, at 60 frames a second.", &[("game", &game)]));
++                    ui.label(trf("{game} runs natively on this PC: the game's code was recompiled from your own copy into a program for this computer, and Zakuro plays the part of the rest of the 3DS around it.", &[("game", &game)]));
 +                    ui.label(RichText::new(tr("Settings, cheats and save states are in this menu, and the shortcuts on the right of it work while playing. Everything the game keeps (saves, states, settings, logs) stays in the folder it was installed to.")).color(look::WEAK));
 +                    look::section(ui, "Report a bug");
 +                    ui.label(tr("Found something wrong? Open an issue on the project's page saying what happened and how to make it happen again. Copy info for a report first and paste it in: it has the game's details and the end of the log."));
@@ -2984,7 +3041,13 @@ index d3478f8..6b20ea1 100644
 +                        }
 +                    });
 +                    look::section(ui, "Credits");
-+                    ui.label(RichText::new(tr("Zakuro runs the game, 3dsrecomp recompiled it, and the 60 FPS code is Reshiban's, based on Hazerou's work. The kit is free software under the GPL-3.0; Zakuro and 3dsrecomp are MIT-licensed.")).color(look::WEAK));
++                    // (whose the frame rate code is: ZAKURO_FPS_CREDIT, which the game program sets, picks the line)
++                    let fps = match std::env::var("ZAKURO_FPS_CREDIT").as_deref() {
++                        Ok("reshiban") => "The 60 FPS code is Reshiban's, based on Hazerou's work.",
++                        Ok("reshiban-engine") => "The 60 FPS code was found from Reshiban's code for the Miracle Mask, which has the same engine.",
++                        _ => "The frame rate code was made for this kit.",
++                    };
++                    ui.label(RichText::new(format!("{} {}", tr("Zakuro runs the game and 3dsrecomp recompiled it. The kit is free software under the GPL-3.0; Zakuro and 3dsrecomp are MIT-licensed."), tr(fps))).color(look::WEAK));
 +                    if let Some(url) = &url {
 +                        ui.add_space(4.0);
 +                        let link = ui.add(egui::Button::new(RichText::new(url.as_str()).color(look::ACCENT).underline()).frame(false));
@@ -3015,7 +3078,7 @@ index d3478f8..6b20ea1 100644
              let mut checkbox = |ui: &mut egui::Ui, index: usize, name: &str, enabled: bool, notes: &str| {
                  let mut on = enabled;
                  let mut response = ui.checkbox(&mut on, name);
-@@ -528,7 +680,7 @@ impl Menus {
+@@ -528,7 +686,7 @@ impl Menus {
              };
              // Zakuro's own, tested on this build of the game
              if cheats.iter().any(|cheat| cheat.3) {
@@ -3024,7 +3087,7 @@ index d3478f8..6b20ea1 100644
                  for (index, (name, enabled, notes, _)) in cheats.iter().enumerate().filter(|(_, cheat)| cheat.3) {
                      checkbox(ui, index, name, *enabled, "");
                      // what it does to the game and who made it, in sight b4 it gets turned on
-@@ -537,7 +689,7 @@ impl Menus {
+@@ -537,7 +695,7 @@ impl Menus {
                  ui.separator();
              }
              if !cheats.iter().any(|cheat| !cheat.3) {
@@ -3033,7 +3096,7 @@ index d3478f8..6b20ea1 100644
              }
              egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                  for (index, (name, enabled, notes, _)) in cheats.iter().enumerate().filter(|(_, cheat)| !cheat.3) {
-@@ -545,17 +697,17 @@ impl Menus {
+@@ -545,17 +703,17 @@ impl Menus {
                  }
              });
              ui.separator();
@@ -3056,7 +3119,7 @@ index d3478f8..6b20ea1 100644
                      actions.push(Action::CheatsFolder);
                  }
              });
-@@ -678,176 +830,93 @@ impl Menus {
+@@ -678,176 +836,93 @@ impl Menus {
          actions
      }
  
@@ -3300,7 +3363,7 @@ index d3478f8..6b20ea1 100644
          }
          if *settings != before {
              actions.push(Action::Settings);
-@@ -855,6 +924,218 @@ impl Menus {
+@@ -855,6 +930,218 @@ impl Menus {
          actions
      }
  
@@ -3519,7 +3582,7 @@ index d3478f8..6b20ea1 100644
      /// the window of what a game has of its own, when open
      pub fn game_settings(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Vec<Action> {
          let mut actions = Vec::new();
-@@ -992,11 +1273,11 @@ impl Menus {
+@@ -992,11 +1279,11 @@ impl Menus {
                  egui::ScrollArea::vertical().max_height(room).show(ui, |ui| ui.label(text.as_str()));
                  ui.horizontal(|ui| {
                      if let Some((_, report)) = self.report.as_ref().filter(|(about, _)| *about == text) {
@@ -3533,7 +3596,7 @@ index d3478f8..6b20ea1 100644
                          self.message = None;
                          self.report = None;
                      }
-@@ -1008,6 +1289,118 @@ impl Menus {
+@@ -1008,6 +1295,118 @@ impl Menus {
  /// a row of a game's own settings
  /// ticked, the game has a value of its own, starting from the general one
  /// unticked, it follows the general one, which shows greyed out
@@ -3652,7 +3715,7 @@ index d3478f8..6b20ea1 100644
  fn own<T: Clone>(ui: &mut egui::Ui, own: &mut Option<T>, general: &T, row: impl FnOnce(&mut egui::Ui, &mut T)) {
      ui.horizontal(|ui| {
          let mut ticked = own.is_some();
-@@ -1130,7 +1523,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
+@@ -1130,7 +1529,7 @@ pub fn corner(ctx: &egui::Context, text: &str) {
          .interactable(false)
          .show(ctx, |ui| {
              egui::Frame::popup(ui.style()).show(ui, |ui| {
