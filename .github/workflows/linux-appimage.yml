@@ -1,6 +1,4 @@
-# Builds the Linux installer (AppImage and tarball): Zakuro 0.2.33 with kit/zakuro-local.patch (the game program,
-# zakuro-game) and 3dsrecomp at the commit Zakuro pins, packed by kit/linux/package.sh. Built on Ubuntu 22.04 so the
-# programs run on systems as new as it or newer. A version tag also builds Windows and stages both kits in a release draft.
+# Build the portable PC kits. A version tag stages both of the checked builds in a release draft.
 name: PC kits
 
 on:
@@ -10,6 +8,7 @@ on:
     paths:
       - '.github/workflows/linux-appimage.yml'
       - 'kit/**'
+      - 'recomplauncher.json'
   workflow_dispatch:
     inputs:
       version:
@@ -23,8 +22,6 @@ permissions:
 env:
   ZAKURO_REPO: https://github.com/fearkov/zakuro.git
   ZAKURO_COMMIT: '14e5786904727f8438600741e6b74b65be5e9f42'     # Zakuro 0.2.33, the base of kit/zakuro-local.patch
-  RECOMP_REPO: https://github.com/fearkov/3dsrecomp.git
-  RECOMP_COMMIT: '730fbac3b104a904d1a3d2faab8b3c903fad7a09'    # the 3dsrecomp Zakuro 0.2.33 pins
   EXE: LaytonMiracleMask
 
 jobs:
@@ -37,7 +34,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential ca-certificates clang curl file git \
-            libasound2-dev libudev-dev pkg-config
+            libasound2-dev libudev-dev pkg-config python3 xz-utils
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
@@ -69,55 +66,43 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ env.ZAKURO_COMMIT }}-${{ env.RECOMP_COMMIT }}-${{ hashFiles('kit/zakuro-local.patch') }}
+          key: cargo-${{ env.ZAKURO_COMMIT }}-${{ hashFiles('kit/*.patch') }}
           restore-keys: cargo-${{ env.ZAKURO_COMMIT }}-
 
       - name: The game program (Zakuro with the kit's patch)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CARGO_PROFILE_RELEASE_DEBUG: '0'
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
         run: |
           git clone "$ZAKURO_REPO" "$RUNNER_TEMP/zakuro"
           cd "$RUNNER_TEMP/zakuro"
           git checkout "$ZAKURO_COMMIT"
           git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
-          cargo build --release -p zakuro-game
+          git apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
+          ZAKURO_KIT_VERSION="${VERSION#v}" cargo build --locked --release -p zakuro-game
 
-      - name: 3dsrecomp
-        run: |
-          git clone "$RECOMP_REPO" "$RUNNER_TEMP/3dsrecomp"
-          cd "$RUNNER_TEMP/3dsrecomp"
-          git checkout "$RECOMP_COMMIT"
-          cargo build --release --bin 3dsrecomp
-
-      - name: Package the installer
+      - name: Package the portable game
         env:
           VERSION: ${{ steps.version.outputs.version }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
-          sh kit/linux/package.sh "$RUNNER_TEMP/zakuro/target/release/$EXE" "$RUNNER_TEMP/3dsrecomp/target/release/3dsrecomp" \
-            "$VERSION" dist
+          sh kit/linux/package.sh "$RUNNER_TEMP/zakuro/target/release/$EXE" "$VERSION" dist
 
-      # the installer starts, finds the compiler, and refuses an encrypted copy (two fake 512-byte NCCH headers)
-      - name: Check the installer
+      - name: Check the unpacked AppImage and tarball
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-          XDG_STATE_HOME: ${{ runner.temp }}/state
         run: |
-          image="$GITHUB_WORKSPACE/dist/$EXE-$VERSION-linux-x64.AppImage"
-          "$image" --help | grep -F 'Linux x86-64'
-          fake() {   # fake <file> <flags byte, octal>: an NCCH header, program id 00040000000A8600 (octal escapes: sh's printf has no \x)
-            head -c 512 /dev/zero > "$1"
-            printf 'NCCH' | dd of="$1" bs=1 seek=256 conv=notrunc 2>/dev/null
-            printf '\000\206\012\000\000\000\004\000' | dd of="$1" bs=1 seek=280 conv=notrunc 2>/dev/null
-            printf "\\$2" | dd of="$1" bs=1 seek=399 conv=notrunc 2>/dev/null
-          }
-          fake "$RUNNER_TEMP/decrypted.cxi" 004
-          fake "$RUNNER_TEMP/encrypted.cxi" 000
-          "$image" --check --yes --rom "$RUNNER_TEMP/decrypted.cxi" | grep -F 'title 00040000000A8600'
-          status=0
-          "$image" --check --yes --rom "$RUNNER_TEMP/encrypted.cxi" || status=$?
-          test "$status" -eq 1
-          grep -F 'this copy is encrypted' "$XDG_STATE_HOME"/layton-miracle-mask-recomp/logs/install-linux-*.log
-          tar -tzf "$GITHUB_WORKSPACE/dist/$EXE-$VERSION-linux-x64.tar.gz" | grep -F "bin/$EXE"
+          name="$EXE-$VERSION-linux-x64"
+          mkdir "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked"
+          "$GITHUB_WORKSPACE/dist/$name.AppImage" --appimage-extract >/dev/null
+          tar -xzf "$GITHUB_WORKSPACE/dist/$name.tar.gz"
+          cmp "$GITHUB_WORKSPACE/recomplauncher.json" squashfs-root/recomplauncher.json
+          cmp "$GITHUB_WORKSPACE/recomplauncher.json" "$name/recomplauncher.json"
+          cmp squashfs-root/AppRun "$name/AppRun"
+          cmp "squashfs-root/usr/bin/$EXE" "$name/usr/bin/$EXE"
+          python3 "$GITHUB_WORKSPACE/kit/test-prepare.py" squashfs-root/AppRun
 
       - name: Upload the installer
         uses: actions/upload-artifact@v7
@@ -128,7 +113,6 @@ jobs:
           compression-level: 0
 
   windows:
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -140,6 +124,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Version
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$REQUESTED_VERSION" ]; then
+            version="$REQUESTED_VERSION"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="v0.0-preview.${GITHUB_SHA:0:7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Windows cross compiler
         run: |
           sudo apt-get update
@@ -147,51 +145,74 @@ jobs:
           rustup update stable
           rustup target add --toolchain stable "$TARGET"
 
-      - name: Build the launcher and recompiler
+      - name: Build the portable game
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           git clone "$ZAKURO_REPO" "$RUNNER_TEMP/zakuro"
           git -C "$RUNNER_TEMP/zakuro" checkout "$ZAKURO_COMMIT"
           git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/zakuro-local.patch"
+          git -C "$RUNNER_TEMP/zakuro" apply --whitespace=nowarn "$GITHUB_WORKSPACE/kit/recomplauncher.patch"
           cd "$RUNNER_TEMP/zakuro"
           RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
-            cargo +stable build --release --target "$TARGET" -p zakuro-game
+            ZAKURO_KIT_VERSION="${VERSION#v}" cargo +stable build --locked --release --target "$TARGET" -p zakuro-game
 
-          git clone "$RECOMP_REPO" "$RUNNER_TEMP/3dsrecomp"
-          cd "$RUNNER_TEMP/3dsrecomp"
-          git checkout "$RECOMP_COMMIT"
-          RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
-            cargo +stable build --release --target "$TARGET" --bin 3dsrecomp
-
-      - name: Package and check the Windows installer
+      - name: Package the portable game
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          GAME_EXE="$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" sh kit/setup/build_setup.sh
           archive="$RUNNER_TEMP/SDL3-devel-$SDL_VERSION-mingw.zip"
           curl -fsSL --retry 3 -o "$archive" \
             "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-devel-$SDL_VERSION-mingw.zip"
           echo "$SDL_ARCHIVE_SHA256  $archive" | sha256sum -c -
 
-          package="$EXE-$GITHUB_REF_NAME-windows-x64"
-          mkdir -p "dist/$package/files"
-          cp "$EXE-Setup.exe" README.md LICENSE "dist/$package/"
-          cp "$RUNNER_TEMP/zakuro/LICENSE" "dist/$package/files/Zakuro-LICENSE.txt"
-          cp "files/SDL3-LICENSE.txt" "$RUNNER_TEMP/3dsrecomp/target/$TARGET/release/3dsrecomp.exe" "dist/$package/files/"
-          unzip -p "$archive" "SDL3-$SDL_VERSION/x86_64-w64-mingw32/bin/SDL3.dll" > "dist/$package/files/SDL3.dll"
-          for binary in "dist/$package/$EXE-Setup.exe" "dist/$package/files/3dsrecomp.exe" "dist/$package/files/SDL3.dll"; do
+          package="$EXE-$VERSION-windows-x64"
+          mkdir -p "dist/$package"
+          cp "$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" README.md LICENSE recomplauncher.json "dist/$package/"
+          cp "$RUNNER_TEMP/zakuro/LICENSE" "dist/$package/Zakuro-LICENSE.txt"
+          cp files/SDL3-LICENSE.txt "dist/$package/"
+          unzip -p "$archive" "SDL3-$SDL_VERSION/x86_64-w64-mingw32/bin/SDL3.dll" > "dist/$package/SDL3.dll"
+          sh kit/package-zig.sh windows "dist/$package/tools/zig"
+          for binary in "dist/$package/$EXE.exe" "dist/$package/SDL3.dll"; do
             file "$binary" | grep -F 'x86-64'
           done
-          (cd dist && zip -qr "$package.zip" "$package" && unzip -t "$package.zip")
+          (cd dist && zip -qr "$package.zip" "$package" && unzip -tq "$package.zip")
 
-      - name: Upload the installer
+      - name: Upload the portable ZIP
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.EXE }}-${{ github.ref_name }}-windows-x64
+          name: ${{ env.EXE }}-${{ steps.version.outputs.version }}-windows-x64
           path: dist/*.zip
           if-no-files-found: error
           compression-level: 0
 
+  windows-test:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.EXE }}-*-windows-x64
+          path: dist
+          merge-multiple: true
+      - name: Check Easy Setup
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -LiteralPath dist -Filter '*.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpacked
+          $game = Join-Path unpacked $zip.BaseName
+          if ((Get-FileHash recomplauncher.json).Hash -ne (Get-FileHash (Join-Path $game recomplauncher.json)).Hash) {
+              throw 'The ZIP did not contain the release manifest.'
+          }
+          python kit/test-prepare.py (Join-Path $game "$env:EXE.exe")
+
   release:
     if: github.ref_type == 'tag'
-    needs: [build, windows]
+    needs: [build, windows-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

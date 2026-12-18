@@ -4,75 +4,47 @@
 
 Build a native Windows or Linux version of *Professor Layton and the Miracle Mask* from your own Nintendo 3DS copy. The game's ARM code is recompiled to C by [3dsrecomp](https://github.com/fearkov/3dsrecomp) and compiled on your PC. [Zakuro](https://github.com/fearkov/zakuro) runs it with its own kernel, services, GPU and sound. This kit targets the **European release (`00040000000A8600`)** and turns on the 60 FPS cheat automatically. The kit contains no game code or data.
 
-[Requirements](#requirements) · [Installing](#installing) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Command line](#command-line) · [Building](#building-from-source) · [Credits](#credits)
-
-![Windows setup for Professor Layton and the Miracle Mask with the game, compiler and install folder fields and a build log](docs/images/setup.png)
+[Requirements](#requirements) · [Installing](#installing) · [Linux](#linux-x86-64) · [Install folder](#the-install-folder) · [Shortcuts](#shortcuts) · [Controls](#controls) · [Fast forward](#fast-forward) · [Textures](#textures) · [Cheats](#cheats) · [Saves and save states](#saves-and-save-states) · [Building](#building-from-source) · [Credits](#credits)
 
 ## Requirements
 
-| Item | What you need |
-| --- | --- |
-| System | Windows 10 or 11 x64, or [Linux x86-64](#linux-x86-64) |
-| GPU | A Vulkan-capable GPU with current drivers. Custom textures need the 3D drawn on the GPU. |
-| Game | Your own **decrypted** copy (`.cci`, `.3ds` or `.cxi`). The setup checks the copy and refuses encrypted ones. |
-| C compiler | Optional on Windows. With the field empty the setup uses Zig: one Zakuro already downloaded, or it offers to download Zig (about 100 MB). Pick `clang.exe`, `gcc.exe` or `zig.exe` to use your own. On Linux, gcc or clang. |
-| Disk space | About 1 GB free for the build, plus space for the game |
-
-**On Windows you do not need to install a compiler.** With the compiler field empty, the setup downloads Zig 0.17.0 into the install folder's `_build`, first from Zig's community mirrors and then from ziglang.org. It checks the download against its SHA-256, uses it only for this install and deletes it at the end.
-
-Other regions run too, but the 60 FPS cheat only matches the European copy. For any other copy the setup says so in the log and skips the cheat.
+- Windows 10 or 11 x64, or Linux x86-64 with glibc 2.35 or newer and ALSA.
+- A Vulkan-capable GPU with current drivers.
+- Your own **decrypted European** copy (`.3ds`, `.cci`, `.cxi` or `.cia`, title ID `00040000000A8600`).
+- About 1 GB of temporary build space, plus room for the copy and the download. The release includes Zig 0.17.0, which compiles the generated C locally.
 
 ## Installing
 
-1. Download the release ZIP from this project's **Releases** page and extract all of it. Keep `LaytonMiracleMask-Setup.exe` beside the `files` folder.
-2. Open **`LaytonMiracleMask-Setup.exe`**. Use the menu in the top-right corner to pick English, Brazilian Portuguese, Spanish, French, German, Italian or Japanese. This changes the setup's language only.
-3. Fill in the three fields. Use **Browse** to change a path.
-4. Click **Install**. The progress bar and the **Build log** show each step. Recompiling takes about ten minutes. When it finishes, click **Play**, or run `LaytonMiracleMask.exe` from the install folder.
+**With RecompLauncher.** Add the extracted release in the Developer tab using **Add a build**, then select your decrypted copy in **Easy Setup**. Select **Set Up**, wait for compilation to finish, and press **Play**. You can change the screen layout, window mode, resolution and volume in the launcher. The copy is kept with the install, so later builds can run without the original file.
 
-| Setup field | What to select |
-| --- | --- |
-| **Game** | Your decrypted `.cci` / `.3ds` |
-| **C compiler** | Leave it empty to use Zig, or pick `clang.exe`, `gcc.exe` or `zig.exe` |
-| **Install folder** | A separate, writable folder for the finished game |
+**Windows x64.** Download and extract the Windows ZIP. From the extracted folder in PowerShell, run the command below and wait for it to finish. Then open `LaytonMiracleMask.exe` to play.
 
-The setup checks the game and the compiler, copies the program and the game, recompiles the game, installs the recompiled code and the 60 FPS cheat, and cleans up.
-
-**Keep build files (about 1 GB)** keeps `_build` after the install. Leave it off unless you are debugging the recompiler.
-
-**Nothing is written outside the install folder.** The setup runs 3dsrecomp with AppData and Zig's cache pointed inside `_build`, and the game keeps its settings and caches in `data\`. Nothing goes to AppData or the registry.
-
-### Updating and recompiling
-
-Run the setup again over the same folder to update or recompile. Saves, settings, textures, cheats and save states stay. While you play, Zakuro writes hints about code the first build missed (`recompiled\*.hints`). The next build uses them, so it covers more of the game.
+```powershell
+.\LaytonMiracleMask.exe --prepare '--game=C:\path with spaces\Miracle Mask.3ds' | Out-Host
+```
 
 ## Linux x86-64
 
-Download `LaytonMiracleMask-vX.Y-linux-x64.AppImage` from the **Releases** page. Open a terminal in the download folder and replace `vX.Y` with the version in the file name:
+Download the AppImage or extract the Linux tarball. From a terminal, give the AppImage execute permission, prepare your copy, and then run it without arguments to play.
 
 ```bash
 chmod +x ./LaytonMiracleMask-vX.Y-linux-x64.AppImage
+./LaytonMiracleMask-vX.Y-linux-x64.AppImage --prepare --game="/path/to/Miracle Mask.3ds"
 ./LaytonMiracleMask-vX.Y-linux-x64.AppImage
 ```
 
-The AppImage is the installer. It asks for your decrypted copy and the install folder (default `~/Games/LaytonMiracleMask`), recompiles the game with your system's C compiler and installs the same folder as on Windows, with `LaytonMiracleMask` instead of the `.exe` and `recompiled/00040000000A8600.so` instead of the `.dll`. It also writes `LaytonMiracleMask.desktop`; copy it to `~/.local/share/applications` to list the game in your menus. If FUSE is unavailable, add `--appimage-extract-and-run` after the file name. The `.tar.gz` package holds the same files: extract it and run `bash install.sh`.
+For the tarball use `./AppRun` in place of the AppImage filename. If FUSE is unavailable, place `--appimage-extract-and-run` before `--prepare` (or before any other game arguments). On Linux the standalone AppImage or `AppRun` uses `$XDG_DATA_HOME/layton-miracle-mask-recomp` (default `~/.local/share/layton-miracle-mask-recomp`). Set `RECOMPLAUNCHER_DATA` to use another data directory. The Windows standalone ZIP uses its extracted folder by default.
 
-| Option | Does |
-| --- | --- |
-| `--rom FILE` | Your decrypted copy (`.cci`, `.3ds` or `.cxi`) |
-| `--dest DIR` | The install folder |
-| `--cc COMPILER` | The C compiler (default: `$CC`, then `cc`, `gcc`, `clang`, `zig` on PATH) |
-| `--keep` | Keep the build files (`_build`) |
-| `--check` | Only check the copy, the compiler and the tools |
-| `--yes` | Ask nothing (with `--rom`) |
+### Updating and recompiling
 
-Linux needs a C compiler (Debian / Ubuntu: `sudo apt install gcc`; Fedora: `sudo dnf install gcc`; Arch: `sudo pacman -S gcc`), the ALSA library for sound (`libasound2` / `alsa-lib`) and a Vulkan driver. The installer's log goes to `${XDG_STATE_HOME:-~/.local/state}/layton-miracle-mask-recomp/logs/`. The Linux build still needs testing on real systems: reports are welcome.
+RecompLauncher uses the copy it kept during setup. For a manual build, run the same program with `--prepare` to check or rebuild the kept copy. The build is skipped when the cached library is current. `--game=PATH` selects a different copy. The existing Windows v1.0 installer remains available in the [v1.0 release](https://github.com/joao-rab/professor-layton-miracle-mask-recomp/releases/tag/v1.0).
 
 ## The install folder
 
+With RecompLauncher these paths are under `recompdata`. The launcher can back up saves, save states and the settings file, and **Open Mods Folder** opens `textures`. Existing standalone saves can be copied manually into the corresponding data folders.
+
 ```text
 LaytonMiracleMask\
-├─ LaytonMiracleMask.exe   opens the game directly (no library window)
-├─ SDL3.dll                Switch Pro input on Windows (keep SDL3-LICENSE.txt beside it)
 ├─ game\                   your copy of the game
 ├─ recompiled\             00040000000A8600.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
@@ -81,7 +53,8 @@ LaytonMiracleMask\
 ├─ textures\               custom texture packs (Citra / Azahar format)
 ├─ texture-dump\           textures dumped while you play
 ├─ logs\                   zakuro.log and zakuro.previous.log
-└─ data\                   settings and shader caches
+├─ cache\                  temporary build files and managed caches
+└─ data\                   Zakuro settings in zakuro/settings.toml
 ```
 
 ## Shortcuts
@@ -137,7 +110,7 @@ To start a pack of your own, turn on **Dump textures** in the same tab. Textures
 
 ## Cheats
 
-Cheats use the **Citra format** and live in `cheats\00040000000A8600.txt`.
+Cheats use the **Citra format** and live in `cheats\00040000000A8600.txt`. The first preparation enables the 60 FPS cheat if that file does not already exist.
 
 Open **Esc → Cheats** to turn entries on or off. Add your own entries to the same file: a `[Name]` line, an optional `*citra_enabled` line to start it on, then the code lines.
 
@@ -146,53 +119,22 @@ Open **Esc → Cheats** to turn entries on or off. Add your own entries to the s
 - **Saves** are in `saves\`. Back up the whole folder before reinstalling or trying a new build.
 - **Save states** are in `states\00040000000A8600\1.state` to `9.state`. **F2** saves, **F4** loads and **F3** picks the slot; the menu's save-state card does the same. A save state holds the running code, so after a recompile prefer the game's own saves.
 - **Logs** are in `logs\zakuro.log`, with the previous session in `logs\zakuro.previous.log`. Remove personal paths before posting excerpts.
-- **Setup errors** appear in the build log. Click **Copy** before closing the setup window.
+- **Setup errors** appear in RecompLauncher’s setup log, or in the terminal for a manual build.
 
 ## Building from source
 
-The release ships the setup ready to run. Building it yourself has three parts: Zakuro with this kit's patch, the game program and the setup.
-
-```text
-kit\zakuro-local.patch   every change to Zakuro 0.2.33
-kit\setup\               the setup's source: setup.c, design.h, languages.h, setup.rc, setup.manifest, build_setup.sh
-files\3dsrecomp.exe      the recompiler, at the commit Zakuro pins (730fbac3)
-files\SDL3.dll           SDL 3.4.16 for Windows x64 (with SDL3-LICENSE.txt)
-```
-
-**1. Zakuro with the patch**
+Build Zakuro 0.2.33 with both patches. The portable game includes 3dsrecomp at the revision pinned by Zakuro's lockfile.
 
 ```bash
 git clone https://github.com/fearkov/zakuro.git
 cd zakuro
 git checkout 0.2.33
 git apply --whitespace=nowarn ../kit/zakuro-local.patch
+git apply --whitespace=nowarn ../kit/recomplauncher.patch
+cargo build --locked --release -p zakuro-game
 ```
 
-**2. The game program.** On Windows, with the Rust x86_64-pc-windows-gnu or MSVC toolchain:
-
-```bash
-cargo build --release -p zakuro-game
-```
-
-On Linux the same command builds the Linux program (it needs `libasound2-dev`, `libudev-dev` and `pkg-config`), and `cargo build --release --bin 3dsrecomp` in a 3dsrecomp checkout at `730fbac3` builds the recompiler.
-
-From Linux, cross-compile with `mingw-w64`, building Rust's standard library from source:
-
-```bash
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-C link-self-contained=no" \
-cargo build --release -Zbuild-std=std,panic_unwind --target x86_64-pc-windows-gnu -p zakuro-game
-```
-
-The result is `target/x86_64-pc-windows-gnu/release/LaytonMiracleMask.exe`. Without `ZAKURO_GAME_TITLE` and `ZAKURO_GAME_NAME` it is built for the Miracle Mask; other games set both (for example `ZAKURO_GAME_TITLE=00040000000F3000`).
-
-**3. The setup.** It needs mingw-w64 (`x86_64-w64-mingw32-gcc` and `windres`) or LLVM-MinGW, and carries the game program inside it:
-
-```bash
-GAME_EXE=<path to LaytonMiracleMask.exe> sh kit/setup/build_setup.sh
-LLVM_MINGW=<llvm-mingw folder> GAME_EXE=... sh kit/setup/build_setup.sh
-```
-
-This writes `LaytonMiracleMask-Setup.exe` to the kit's root; keep the `files` folder beside it. The game program is never kept in the kit folder: it travels inside the setup and is written only into the install folder.
+On Linux install the build libraries `libasound2-dev`, `libudev-dev` and `pkg-config`. To cross-compile for Windows from Linux, install MinGW-w64, add the `x86_64-pc-windows-gnu` Rust target and run the build with `RUSTFLAGS='-C link-self-contained=no'` and `--target x86_64-pc-windows-gnu`.
 
 <details>
 <summary>What the patch changes in Zakuro</summary>
@@ -213,7 +155,7 @@ This writes `LaytonMiracleMask-Setup.exe` to the kit's root; keep the `files` fo
 
 ## Packaging a release
 
-Set the version in `kit/setup/setup.c` (`KIT_VERSION`, shown in the setup's header) and `kit/setup/setup.rc` (Windows executable metadata). The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks a Linux preview when a push changes `kit/`. A version tag such as `v1.0` builds the Windows ZIP, Linux AppImage and Linux tarball from the same tagged commit, then attaches all three to a release draft for review. The Windows ZIP contains `LaytonMiracleMask-Setup.exe`, the `files` folder, `README.md` and `LICENSE`. To package locally on Linux, build the game program and 3dsrecomp, then run `sh kit/linux/package.sh <LaytonMiracleMask> <3dsrecomp> vX.Y dist`.
+The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks the portable Windows and Linux downloads. A tag such as `v1.1` stages the ZIP, AppImage and tarball in a release draft. Each package contains `recomplauncher.json` and the pinned Zig toolchain. To package Linux locally, run `sh kit/linux/package.sh <built LaytonMiracleMask> vX.Y dist`.
 
 ## Credits
 

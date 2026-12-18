@@ -1,11 +1,8 @@
 #!/bin/sh
 # Packs the Linux installer two ways: an AppImage and a tarball.
 #
-#   package.sh <game program> <3dsrecomp> <version> <output dir>
-#
-# Both hold the game program (zakuro-game built for Linux), 3dsrecomp, install.sh and the icon. The AppImage starts
-# install.sh; the tarball is run with `bash install.sh`. appimagetool and the AppImage runtime are downloaded and
-# checked against their SHA-256 (the same versions Zakuro's own AppImage uses).
+#   package.sh <game program> <version> <output dir>
+# The AppImage and tarball carry the same portable folder and launcher manifest.
 set -eu
 
 EXE=LaytonMiracleMask
@@ -13,10 +10,10 @@ NAME="Professor Layton and the Miracle Mask"
 SLUG=layton-miracle-mask-recomp
 
 game=$1
-recomp=$2
-version=$3
-outdir=$4
+version=$2
+outdir=$3
 here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
 mkdir -p "$outdir"
 outdir=$(cd "$outdir" && pwd)
 work=$(mktemp -d)
@@ -27,42 +24,34 @@ tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
-# ---- the tarball: install.sh, bin/, share/
-tar_dir="$work/$EXE-$version-linux-x64"
-mkdir -p "$tar_dir/bin" "$tar_dir/share"
-cp "$game" "$tar_dir/bin/$EXE"
-cp "$recomp" "$tar_dir/bin/3dsrecomp"
-chmod +x "$tar_dir/bin/$EXE" "$tar_dir/bin/3dsrecomp"
-sed "s/^VERSION=.*/VERSION=\"\${VERSION:-$version}\"/" "$here/install.sh" > "$tar_dir/install.sh"
-chmod +x "$tar_dir/install.sh"
-cp "$here/icon.png" "$tar_dir/share/icon.png"
-tar -C "$work" -czf "$outdir/$EXE-$version-linux-x64.tar.gz" "$EXE-$version-linux-x64"
-echo "built $outdir/$EXE-$version-linux-x64.tar.gz"
-
-# ---- the AppImage: AppRun runs install.sh, the tools in usr/bin
-app="$work/$EXE.AppDir"
-mkdir -p "$app/usr/bin" "$app/usr/share/$SLUG"
-cp "$tar_dir/bin/$EXE" "$tar_dir/bin/3dsrecomp" "$app/usr/bin/"
-cp "$tar_dir/install.sh" "$app/usr/bin/install.sh"
-cp "$here/icon.png" "$app/usr/share/$SLUG/icon.png"
+# Stage the same portable tree for both formats.
+app="$work/$EXE-$version-linux-x64"
+mkdir -p "$app/usr/bin"
+cp "$game" "$app/usr/bin/$EXE"
+chmod +x "$app/usr/bin/$EXE"
 cp "$here/icon.png" "$app/$SLUG.png"
+cp "$repo/recomplauncher.json" "$repo/README.md" "$repo/LICENSE" "$app/"
+sh "$repo/kit/package-zig.sh" linux "$app/usr/bin/tools/zig"
 cat > "$app/AppRun" <<'EOF'
 #!/bin/sh
-# the installer, with the tools beside it in the image
 here=$(dirname "$(readlink -f "$0")")
-export APPDIR="${APPDIR:-$here}"
-exec bash "$APPDIR/usr/bin/install.sh" "$@"
+# AppImages can be mounted read-only. The launcher supplies its own data directory.
+export RECOMPLAUNCHER_DATA="${RECOMPLAUNCHER_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/layton-miracle-mask-recomp}"
+exec "$here/usr/bin/LaytonMiracleMask" "$@"
 EOF
 chmod +x "$app/AppRun"
 cat > "$app/$SLUG.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=$NAME (installer)
+Name=$NAME
 Exec=AppRun
 Icon=$SLUG
 Terminal=true
 Categories=Game;
 EOF
+
+tar -C "$work" -czf "$outdir/$EXE-$version-linux-x64.tar.gz" "$(basename "$app")"
+echo "built $outdir/$EXE-$version-linux-x64.tar.gz"
 
 if command -v appimagetool >/dev/null 2>&1; then
     tool=$(command -v appimagetool)
