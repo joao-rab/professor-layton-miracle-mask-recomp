@@ -21,7 +21,7 @@ index d1ec68d..ebf48ad 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 3e08157..1f465e8 100644
+index 3e08157..3deb369 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
 @@ -12,8 +12,11 @@
@@ -47,7 +47,7 @@ index 3e08157..1f465e8 100644
      let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
          .filter_map(|entry| entry.ok().map(|entry| entry.path()))
          .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
-@@ -56,19 +63,58 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+@@ -56,19 +63,62 @@ fn rom(dir: &Path) -> Option<PathBuf> {
  
  fn main() {
      let exe = std::env::current_exe().expect("where the program is");
@@ -58,8 +58,12 @@ index 3e08157..1f465e8 100644
 +    let dir = launcher_data.map(PathBuf::from).unwrap_or_else(|| bin.to_path_buf());
 +    let mut cli = std::env::args_os().skip(1).peekable();
 +    #[cfg(windows)]
-+    if cli.peek().is_some_and(|arg| arg == "--compiler-child") {
-+        prepare::compiler_child(cli.skip(1));
++    if let Some(mode) = cli.peek().and_then(|arg| arg.to_str()).and_then(|arg| match arg {
++        "--compiler-child" => Some(true),
++        "--compiler-run" => Some(false),
++        _ => None,
++    }) {
++        prepare::compiler_child(cli.skip(1), mode);
 +    }
 +    let mut preparing = false;
 +    let mut copy = None;
@@ -109,7 +113,7 @@ index 3e08157..1f465e8 100644
          }
          std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
          std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
-@@ -76,21 +122,40 @@ fn main() {
+@@ -76,21 +126,50 @@ fn main() {
          std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
          std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
      }
@@ -119,8 +123,18 @@ index 3e08157..1f465e8 100644
 +        .map(|title| format!("{:016X}", title.program_id()));
 +    let explicit = copy.is_some();
 +    let Some(rom) = copy.or_else(|| rom(&dir)) else {
-+        let text = format!("No game in {}.\n\nUse RecompLauncher Easy Setup, or run this program with --prepare --game=PATH for your decrypted copy.", dir.join("game").display());
-+        if std::env::var_os("RECOMPLAUNCHER").as_deref() == Some(OsStr::new("1")) {
++        let under_launcher = std::env::var_os("RECOMPLAUNCHER").as_deref() == Some(OsStr::new("1"));
++        // The ZIP from GitHub carries the setup beside this program: opened by hand w/o a game, the setup comes up
++        let stem = exe.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
++        let setup = bin.join(format!("{stem}-Setup.exe"));
++        if !under_launcher && cfg!(windows) && setup.is_file() && std::process::Command::new(&setup).current_dir(bin).spawn().is_ok() {
++            return;
++        }
++        let text = format!(
++            "No game in {}.\n\nRun {stem}-Setup.exe to install the game from your decrypted copy, use RecompLauncher Easy Setup, or run this program with --prepare --game=PATH.",
++            dir.join("game").display()
++        );
++        if under_launcher {
 +            eprintln!("{text}");
 +            std::process::exit(2);
 +        }
@@ -157,10 +171,10 @@ index 3e08157..1f465e8 100644
  }
 diff --git a/crates/game/src/prepare.rs b/crates/game/src/prepare.rs
 new file mode 100644
-index 0000000..5332aaf
+index 0000000..95a0de6
 --- /dev/null
 +++ b/crates/game/src/prepare.rs
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,237 @@
 +//! Windowless Easy Setup. The same portable program prepares and plays the game.
 +
 +use std::fs::{self, File, OpenOptions};
@@ -232,9 +246,12 @@ index 0000000..5332aaf
 +        bundled if bundled.is_file() => Some(bundled),
 +        _ => None,
 +    };
-+    let compiler = match zig {
-+        Some(zig) => zig_compiler(zig)?,
-+        None => match Compiler::find() {
++    // The Windows setup passes the compiler the player picked (gcc, clang or zig)
++    let picked = std::env::var_os("ZAKURO_PREPARE_CC").filter(|path| !path.is_empty()).map(PathBuf::from);
++    let compiler = match (picked, zig) {
++        (Some(picked), _) => picked_compiler(picked)?,
++        (None, Some(zig)) => zig_compiler(zig)?,
++        (None, None) => match Compiler::find() {
 +            Some(compiler) => compiler,
 +            None => {
 +                let size = zakuro::zig::download_size().ok_or("No C compiler found, and there is no Zig download for this system. Install gcc or clang, or set CC.")?;
@@ -318,6 +335,24 @@ index 0000000..5332aaf
 +    tools.join("zig-0.17.0").join(zig_name())
 +}
 +
++/// the compiler the player picked in the setup; zig as zig cc, gcc and clang as they are
++fn picked_compiler(path: PathBuf) -> Result<Compiler, String> {
++    if !path.is_file() {
++        return Err(format!("The C compiler {} was not found.", path.display()));
++    }
++    let name = path.file_stem().map(|stem| stem.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
++    if name == "zig" {
++        return zig_compiler(path);
++    }
++    println!("C compiler: {}", path.display());
++    if cfg!(windows) {
++        let program = path.to_str().ok_or("The compiler's path is not valid Unicode.")?.to_owned();
++        Ok(Compiler::new(std::env::current_exe().map_err(fs_error)?, &["--compiler-run", &program]))
++    } else {
++        Ok(Compiler::new(path, &[]))
++    }
++}
++
 +/// zig cc; on Windows through this program, so compiling opens no console window per C file
 +fn zig_compiler(zig: PathBuf) -> Result<Compiler, String> {
 +    if cfg!(windows) {
@@ -329,16 +364,20 @@ index 0000000..5332aaf
 +}
 +
 +#[cfg(windows)]
-+pub fn compiler_child(mut args: impl Iterator<Item = std::ffi::OsString>) -> ! {
++pub fn compiler_child(mut args: impl Iterator<Item = std::ffi::OsString>, zig_cc: bool) -> ! {
 +    use std::os::windows::process::CommandExt;
 +
-+    // Zig is a console program. Recompiling from the GUI must not open a console per C file.
-+    let Some(zig) = args.next() else {
++    // Compilers are console programs. Recompiling from the GUI must not open a console per C file.
++    // --compiler-child runs zig as zig cc, --compiler-run runs gcc or clang as it is.
++    let Some(program) = args.next() else {
 +        eprintln!("--compiler-child needs the compiler's path");
 +        std::process::exit(2);
 +    };
-+    let status = std::process::Command::new(zig)
-+        .arg("cc")
++    let mut command = std::process::Command::new(program);
++    if zig_cc {
++        command.arg("cc");
++    }
++    let status = command
 +        .args(args)
 +        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
 +        .status();

@@ -1,13 +1,14 @@
-/* LaytonMiracleMask-Setup.exe: builds a playable Professor Layton and the Miracle Mask folder from the player's own copy.
- * The window is the Tales of Hearts R kit's setup design (design.h, languages.h); the steps run here, on a thread:
- *   1. checks the ROM (a 3DS title, decrypted) and the compiler; with none on the machine, and the player's yes, Zig is
- *      downloaded into _build (as Zakuro does: Zig's mirrors, then ziglang.org, checked against its SHA-256)
- *   2. writes the program (LaytonMiracleMask.exe, carried inside this setup) and copies the ROM into the install folder (game\)
- *   3. 3dsrecomp build <ROM> <install>\_build\out: the game's code to C, compiled into a DLL
- *   4. the DLL into recompiled\, the 60 FPS cheat into cheats\ (when the copy is the one it was made for)
- *   5. _build deleted (Zig with it), unless "Keep build files"
- * Nothing is written outside the install folder: 3dsrecomp runs with APPDATA / LOCALAPPDATA / Zig's cache inside _build.
- * Win32 only (mingw-w64 or llvm-mingw: see build_setup.sh). The fields are kept in LaytonMiracleMask-Setup.ini. */
+/* LaytonMiracleMask-Setup.exe: installs a playable Professor Layton and the Miracle Mask folder from the player's own copy.
+ * It travels in the Windows ZIP beside LaytonMiracleMask.exe (the same program RecompLauncher uses). The window is the
+ * Tales of Hearts R kit's setup design (design.h, languages.h); the steps run here, on a thread:
+ *   1. checks the ROM (a 3DS title, decrypted, the European copy) and the compiler picked, if any
+ *   2. copies the program and its files from beside the setup into the install folder
+ *   3. runs <install>\LaytonMiracleMask.exe --prepare --game=<ROM>: it keeps the copy as game\game.3ds and recompiles it
+ *      (with the compiler picked, else gcc/clang on PATH, else Zig downloaded into its scratch folder and deleted after)
+ *   4. the program installs the DLL into recompiled\ and the 60 FPS cheat into cheats\ (its "progress" lines move the steps)
+ *   5. a ROM an older setup put in game\ goes (the program plays game\game.3ds)
+ * Nothing is written outside the install folder. Win32 only (mingw-w64 or llvm-mingw: see build_setup.sh).
+ * The fields are kept in LaytonMiracleMask-Setup.ini. */
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -29,15 +30,15 @@
 #include <wchar.h>
 #include <bcrypt.h>
 
-#define APP_VERSION L"1.1"
 #define ZAKURO_VERSION L"0.2.33"
-#define KIT_VERSION L"1.0"   /* shown in the header: "<game> Recomp - v1.0" */
+#ifndef KIT_VERSION
+#define KIT_VERSION L"1.2"   /* shown in the header: "<game> Recomp - v1.2"; build_setup.sh passes the release's */
+#endif
 #define WM_APP_OUT (WM_APP + 1)
 #define WM_APP_DONE (WM_APP + 2)
 #define WM_APP_STEP (WM_APP + 3)
 #define STEPS 5
 #define TITLE_ID 0x00040000000A8600ull   /* Professor Layton and the Miracle Mask, Europe: the 60 FPS cheat's copy */
-static const char CHEAT[] = "[60 FPS]\r\n*citra_enabled\r\n004258A0 00000101\r\n";
 enum { F_ROM, F_CC, F_DEST, NF };
 enum { ID_EDIT=100, ID_BROWSE=120, ID_START=200, ID_OPEN, ID_KEEP, ID_LANG, ID_COPY, ID_LOG };
 #include "languages.h"
@@ -53,7 +54,7 @@ static HANDLE job;
 static volatile LONG running, cancel;
 static int finished_ok;
 static wchar_t here[MAX_PATH], ini[MAX_PATH];
-static wchar_t a_rom[MAX_PATH], a_cc[MAX_PATH], a_dest[MAX_PATH]; static int a_keep, a_zig;   /* (the worker's copy of the fields) */
+static wchar_t a_rom[MAX_PATH], a_cc[MAX_PATH], a_dest[MAX_PATH];    /* (the worker's copy of the fields) */
 
 static int S(int v) { return MulDiv(v, dpi, 96); }
 static int exists(const wchar_t *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
@@ -105,26 +106,49 @@ static int read_rom(const wchar_t *path, unsigned long long *id, int *decrypted)
 	return ok;
 }
 
-/* ---- the C compiler when the field is empty: Zig. One Zakuro already downloaded if there is one (else the setup offers
-   to download it for this install). A compiler picked in the field (gcc, clang, zig) is used as it is. */
-static int find_cc(wchar_t *out) {
-	wchar_t t[MAX_PATH];
-	/* a Zig that Zakuro downloaded */
-	wchar_t pat[MAX_PATH], base[3][MAX_PATH]; int nb = 0;
-	full(L"..\\bin\\cache\\zakuro\\tools", base[nb++]); full(L"bin\\cache\\zakuro\\tools", base[nb++]);
-	if (GetEnvironmentVariableW(L"LOCALAPPDATA", t, MAX_PATH)) swprintf(base[nb++], MAX_PATH, L"%ls\\zakuro\\tools", t);
-	for (int i = 0; i < nb; i++) {
-		swprintf(pat, MAX_PATH, L"%ls\\zig-*", base[i]);
-		WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
-		if (h != INVALID_HANDLE_VALUE) {
-			do { swprintf(t, MAX_PATH, L"%ls\\%ls\\zig.exe", base[i], fd.cFileName); if (exists(t)) { FindClose(h); wcscpy(out, t); return 1; } } while (FindNextFileW(h, &fd));
-			FindClose(h);
-		}
+/* ---- the program files that travel with the setup in the ZIP, copied into the install folder */
+static const wchar_t *PROGRAM_FILES[] = { L"LaytonMiracleMask.exe", L"SDL3.dll", L"SDL3-LICENSE.txt", L"Zakuro-LICENSE.txt", L"LICENSE", L"README.md", 0 };
+#define GAME_EXE PROGRAM_FILES[0]
+
+/* an environment block: this process's, without the names in drop and with the given NAME=value pairs (NULL-terminated lists) */
+static wchar_t *make_env(const wchar_t **set, const wchar_t **drop) {
+	wchar_t *cur = GetEnvironmentStringsW(); size_t total = 0;
+	for (wchar_t *p = cur; *p; p += wcslen(p) + 1) total += wcslen(p) + 1;
+	for (int i = 0; set[i]; i++) total += wcslen(set[i]) + 1;
+	wchar_t *out = malloc((total + 2) * sizeof *out), *w = out;
+	for (wchar_t *p = cur; *p; p += wcslen(p) + 1) {
+		int skip = 0;
+		for (int i = 0; set[i] && !skip; i++) { const wchar_t *eq = wcschr(set[i], L'='); size_t k = eq - set[i] + 1; if (!_wcsnicmp(p, set[i], k)) skip = 1; }
+		for (int i = 0; drop[i] && !skip; i++) { size_t k = wcslen(drop[i]); if (!_wcsnicmp(p, drop[i], k) && p[k] == L'=') skip = 1; }
+		if (!skip) { wcscpy(w, p); w += wcslen(p) + 1; }
 	}
-	return 0;
+	for (int i = 0; set[i]; i++) { wcscpy(w, set[i]); w += wcslen(set[i]) + 1; }
+	*w = 0;
+	FreeEnvironmentStringsW(cur);
+	return out;
 }
 
-/* ---- running 3dsrecomp, its output into the log; in the job (closing the window stops it and its compilers) */
+static void mkdirs(const wchar_t *dir) { SHCreateDirectoryExW(NULL, dir, NULL); }
+static int step(int n) { PostMessageW(hwnd, WM_APP_STEP, n, 0); post(L"%ls\n", T->steps[n]); return !cancel; }
+
+/* one line of the program's output. "progress <0..1> <what>" moves the steps; the many "Compiling native code (n/total)"
+   lines show every 10%; anything else (notes, errors) goes to the log as it is */
+static int shown_stage, shown_tenth;
+static void on_line(const wchar_t *line) {
+	if (!*line) return;
+	if (wcsncmp(line, L"progress ", 9)) { post(L"%ls\n", line); return; }
+	wchar_t *rest; double p = wcstod(line + 9, &rest); while (*rest == L' ') rest++;
+	int want = p >= 1.0 ? 3 : p >= 0.92 ? 3 : p >= 0.1 ? 2 : 1;
+	if (want > shown_stage) { shown_stage = want; step(want); }
+	if (!wcsncmp(rest, L"Compiling native code (", 23)) {
+		int tenth = (int)((p - 0.2) / 0.7 * 10.0);
+		if (tenth <= shown_tenth) return;
+		shown_tenth = tenth;
+	}
+	post(L"  %ls\n", rest);
+}
+
+/* runs the game's program, its output into the log line by line; in the job (closing the window stops it and its compilers) */
 static int run_child(wchar_t *cmd, const wchar_t *cwd, wchar_t *env) {
 	SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
 	HANDLE rd, wr; if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
@@ -135,257 +159,94 @@ static int run_child(wchar_t *cmd, const wchar_t *cwd, wchar_t *env) {
 		post(L"could not start %ls (error %lu)\n", cmd, GetLastError()); CloseHandle(rd); CloseHandle(wr); return -1;
 	}
 	AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); CloseHandle(pi.hThread); CloseHandle(wr);
-	char buf[8192], carry[8]; int nc = 0; DWORD n;
-	while (ReadFile(rd, buf, sizeof buf - 8, &n, NULL) && n) {
-		char all[8200]; memcpy(all, carry, nc); memcpy(all + nc, buf, n); int len = nc + (int)n, cut = len; nc = 0;
-		for (int k = 1; k <= 3 && k <= len; k++) {   /* (a UTF-8 sequence split between reads waits for its end) */
-			unsigned char b = (unsigned char)all[len - k]; if ((b & 0xC0) == 0x80) continue;
-			int need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1; if (need > k) cut = len - k; break;
+	static char line[16384]; int n_line = 0; char buf[4096]; DWORD n;
+	static wchar_t wline[16384];
+	for (;;) {
+		int more = ReadFile(rd, buf, sizeof buf, &n, NULL) && n;
+		for (DWORD i = 0; more && i < n; i++) {
+			if (buf[i] == '\n' || n_line == (int)sizeof line - 1) {
+				if (n_line && line[n_line - 1] == '\r') n_line--;
+				int wn = MultiByteToWideChar(CP_UTF8, 0, line, n_line, wline, 16383); wline[wn] = 0;
+				on_line(wline); n_line = 0;
+				if (buf[i] == '\n') continue;
+			}
+			line[n_line++] = buf[i];
 		}
-		nc = len - cut; memcpy(carry, all + cut, nc);
-		int wn = MultiByteToWideChar(CP_UTF8, 0, all, cut, NULL, 0); wchar_t *w = malloc((wn + 1) * sizeof *w); if (!w) continue;
-		MultiByteToWideChar(CP_UTF8, 0, all, cut, w, wn); w[wn] = 0; PostMessageW(hwnd, WM_APP_OUT, 0, (LPARAM)w);
+		if (!more) break;
 	}
+	if (n_line) { int wn = MultiByteToWideChar(CP_UTF8, 0, line, n_line, wline, 16383); wline[wn] = 0; on_line(wline); }
 	CloseHandle(rd);
 	WaitForSingleObject(pi.hProcess, INFINITE);
 	DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess);
 	return (int)code;
 }
 
-/* an environment block: this process's, with the given NAME=value pairs replaced or added (NULL-terminated list) */
-static wchar_t *make_env(const wchar_t **set) {
-	wchar_t *cur = GetEnvironmentStringsW(); size_t total = 0;
-	for (wchar_t *p = cur; *p; p += wcslen(p) + 1) total += wcslen(p) + 1;
-	for (int i = 0; set[i]; i++) total += wcslen(set[i]) + 1;
-	wchar_t *out = malloc((total + 2) * sizeof *out), *w = out;
-	for (wchar_t *p = cur; *p; p += wcslen(p) + 1) {
-		int skip = 0;
-		for (int i = 0; set[i] && !skip; i++) { const wchar_t *eq = wcschr(set[i], L'='); size_t k = eq - set[i] + 1; if (!_wcsnicmp(p, set[i], k)) skip = 1; }
-		if (!skip) { wcscpy(w, p); w += wcslen(p) + 1; }
-	}
-	for (int i = 0; set[i]; i++) { wcscpy(w, set[i]); w += wcslen(set[i]) + 1; }
-	*w = 0;
-	FreeEnvironmentStringsW(cur);
-	return out;
-}
-
-static void rmtree(const wchar_t *dir) {   /* (SHFileOperation wants a double-NUL-terminated list) */
-	wchar_t from[MAX_PATH + 2] = { 0 }; wcsncpy(from, dir, MAX_PATH);
-	SHFILEOPSTRUCTW op = { .wFunc = FO_DELETE, .pFrom = from, .fFlags = FOF_NO_UI };
-	SHFileOperationW(&op);
-}
-static void mkdirs(const wchar_t *dir) { SHCreateDirectoryExW(NULL, dir, NULL); }
-
-static DWORD CALLBACK copy_progress(LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER a, LARGE_INTEGER b, DWORD c, DWORD d, HANDLE e, HANDLE f, LPVOID last) {
-	(void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
-	int pct = total.QuadPart ? (int)(done.QuadPart * 100 / total.QuadPart) : 100;
-	if (pct >= *(int *)last + 10) { *(int *)last = pct; post(L"  %d%%\n", pct); }
-	return cancel ? PROGRESS_CANCEL : PROGRESS_CONTINUE;
-}
-
-/* ---- Zig, downloaded for this install only (the release and checksum Zakuro 0.2.33 uses) */
-#define ZIG_NAME L"zig-x86_64-windows-0.17.0"
-#define ZIG_SIZE 100268137LL
-static const char ZIG_SHA256[] = "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428";
-
-/* runs a program with no window and waits, every second telling how big file has grown (when given) */
-static int run_wait(wchar_t *cmd, const wchar_t *file, LONGLONG size) {
-	STARTUPINFOW si = { .cb = sizeof si }; PROCESS_INFORMATION pi;
-	if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi)) return -1;
-	AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); CloseHandle(pi.hThread);
-	int last = -10;
-	while (WaitForSingleObject(pi.hProcess, 1000) == WAIT_TIMEOUT) {
-		if (cancel) { TerminateProcess(pi.hProcess, 1); break; }
-		WIN32_FILE_ATTRIBUTE_DATA fa;
-		if (file && size && GetFileAttributesExW(file, GetFileExInfoStandard, &fa)) {
-			int pct = (int)((((LONGLONG)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 100) / size);
-			if (pct >= last + 10) { last = pct - pct % 10; post(L"  %d%%\n", pct); }
-		}
-	}
-	DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess);
-	return (int)code;
-}
-
-static int sha256_is(const wchar_t *path, const char *want) {
-	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-	if (f == INVALID_HANDLE_VALUE) return 0;
-	BCRYPT_ALG_HANDLE alg; BCRYPT_HASH_HANDLE h; unsigned char d[32], *buf = malloc(1 << 20); DWORD n; int ok = 0;
-	if (buf && !BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0)) {
-		if (!BCryptCreateHash(alg, &h, NULL, 0, NULL, 0, 0)) {
-			while (ReadFile(f, buf, 1 << 20, &n, NULL) && n) BCryptHashData(h, buf, n, 0);
-			if (!BCryptFinishHash(h, d, 32, 0)) {
-				char hex[65]; for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", d[i]);
-				ok = !strcmp(hex, want);
-			}
-			BCryptDestroyHash(h);
-		}
-		BCryptCloseAlgorithmProvider(alg, 0);
-	}
-	free(buf); CloseHandle(f);
-	return ok;
-}
-
-/* downloads and unpacks Zig into work\zig; its zig.exe in out */
-static int get_zig(const wchar_t *work, wchar_t *out) {
-	wchar_t sys[MAX_PATH], curl[MAX_PATH], tar[MAX_PATH], dir[MAX_PATH], zip[MAX_PATH], list[MAX_PATH];
-	GetSystemDirectoryW(sys, MAX_PATH);
-	swprintf(curl, MAX_PATH, L"%ls\\curl.exe", sys); swprintf(tar, MAX_PATH, L"%ls\\tar.exe", sys);
-	if (!exists(curl) || !exists(tar)) { post(L"ERROR: Windows' curl.exe / tar.exe are missing (Windows 10 1803 or later has them): install a C compiler instead\n"); return 0; }
-	swprintf(dir, MAX_PATH, L"%ls\\zig", work); mkdirs(dir);
-	swprintf(out, MAX_PATH, L"%ls\\" ZIG_NAME L"\\zig.exe", dir);
-	if (exists(out)) { post(L"  Zig already downloaded\n"); return 1; }
-	swprintf(zip, MAX_PATH, L"%ls\\" ZIG_NAME L".zip", dir); swprintf(list, MAX_PATH, L"%ls\\mirrors.txt", dir);
-	static wchar_t cmd[4 * MAX_PATH], urls[24][300]; int nu = 0;
-	/* the mirrors the Zig project lists first, in a random order, then ziglang.org itself, as it asks of tools */
-	swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" -sSfL --max-time 30 -o \"%ls\" https://ziglang.org/download/community-mirrors.txt", curl, list);
-	if (run_wait(cmd, NULL, 0) == 0) {
-		FILE *f = _wfopen(list, L"r"); char line[512];
-		while (f && fgets(line, sizeof line, f) && nu < 20) {
-			char *e = line + strlen(line); while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' || e[-1] == '/')) *--e = 0;
-			if (!strncmp(line, "https://", 8)) swprintf(urls[nu++], 300, L"%hs/" ZIG_NAME L".zip", line);
-		}
-		if (f) fclose(f);
-		srand(GetTickCount());
-		for (int i = nu - 1; i > 0; i--) { int j = rand() % (i + 1); wchar_t t[300]; wcscpy(t, urls[i]); wcscpy(urls[i], urls[j]); wcscpy(urls[j], t); }
-	}
-	swprintf(urls[nu++], 300, L"https://ziglang.org/download/0.17.0/" ZIG_NAME L".zip");
-	for (int i = 0; i < nu && !cancel; i++) {
-		post(L"  downloading Zig from %ls\n", urls[i]);
-		DeleteFileW(zip);
-		swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" -sSfL --connect-timeout 20 --speed-time 30 --speed-limit 1024 -o \"%ls\" \"%ls\"", curl, zip, urls[i]);
-		if (run_wait(cmd, zip, ZIG_SIZE)) { post(L"  that one failed\n"); continue; }
-		if (!sha256_is(zip, ZIG_SHA256)) { post(L"  the download doesn't match Zig's SHA-256: trying another\n"); continue; }
-		post(L"  unpacking\n");
-		swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" -xf \"%ls\" -C \"%ls\"", tar, zip, dir);
-		int rc = run_wait(cmd, NULL, 0);
-		DeleteFileW(zip);
-		if (rc || !exists(out)) { post(L"ERROR: could not unpack Zig\n"); return 0; }
-		return 1;
-	}
-	post(L"ERROR: could not download Zig from ziglang.org or its mirrors\n");
-	return 0;
-}
-
-static int step(int n) { PostMessageW(hwnd, WM_APP_STEP, n, 0); post(L"%ls\n", T->steps[n]); return !cancel; }
-
-/* the game's program travels inside the setup (resource 2, RCDATA), so the kit has no copy of it lying around */
-static BOOL unpack_game(const wchar_t *to) {
-	HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(10));
-	HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
-	const void *data = g ? LockResource(g) : NULL;
-	DWORD size = r ? SizeofResource(NULL, r) : 0, done = 0;
-	if (!data || !size) { SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND); return FALSE; }
-	HANDLE f = CreateFileW(to, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (f == INVALID_HANDLE_VALUE) return FALSE;
-	BOOL ok = WriteFile(f, data, size, &done, NULL) && done == size;
-	CloseHandle(f);
-	if (!ok) DeleteFileW(to);
-	return ok;
-}
-
+/* the install: the program files from beside the setup into the install folder, then the program's own --prepare
+   (the same one RecompLauncher runs): it checks the copy, keeps it in game\, recompiles it (downloading Zig into its
+   scratch folder when there is no compiler), installs the library and the 60 FPS cheat, and cleans up after itself */
 static DWORD WINAPI worker(LPVOID arg) {
 	(void)arg;
 	int ok = 0;
-	wchar_t t[MAX_PATH * 2], work[MAX_PATH], out[MAX_PATH], game_rom[MAX_PATH], cc[MAX_PATH];
+	wchar_t t[MAX_PATH * 2], from[MAX_PATH], exe[MAX_PATH];
 	unsigned long long id = 0; int decrypted = 0;
+	shown_stage = 0; shown_tenth = 0;
 	/* 1 */
 	step(0);
 	if (!read_rom(a_rom, &id, &decrypted)) { post(L"ERROR: %ls is not a 3DS game (no NCSD / NCCH header)\n", a_rom); goto end; }
 	if (!decrypted) { post(L"ERROR: this copy is encrypted. The setup needs a decrypted one (GodMode9's \"Decrypt\", or a tool such as 3dstool / Batch CIA 3DS Decryptor).\n"); goto end; }
-	post(L"  title %016llX%ls\n", id, id == TITLE_ID ? L" (Europe: the 60 FPS cheat's copy)" : L" (not the European copy: no 60 FPS cheat for it)");
-	swprintf(work, MAX_PATH, L"%ls\\_build", a_dest); swprintf(out, MAX_PATH, L"%ls\\out", work);
-	wcscpy(cc, a_cc);
-	if (!*cc && !a_zig && !find_cc(cc)) { post(L"ERROR: %ls\n", T->no_cc); goto end; }
-	if (!*cc && a_zig) { mkdirs(work); if (!get_zig(work, cc)) goto end; }
-	if (!exists(cc)) { post(L"ERROR: compiler not found: %ls\n", cc); goto end; }
-	post(L"  compiler: %ls\n", cc);
+	post(L"  title %016llX\n", id);
+	if (id != TITLE_ID) { post(L"ERROR: this is not the European copy of %ls (title %016llX). This kit needs the one with title %016llX.\n", GAME, id, TITLE_ID); goto end; }
+	if (*a_cc && !exists(a_cc)) { post(L"ERROR: compiler not found: %ls\n", a_cc); goto end; }
+	if (*a_cc) post(L"  compiler: %ls\n", a_cc); else post(L"  compiler: gcc or clang on this PC, else Zig (downloaded for this build only, about 100 MB)\n");
+	for (int i = 0; PROGRAM_FILES[i]; i++) {
+		full(PROGRAM_FILES[i], from);
+		if (!exists(from) && i < 2) { post(L"ERROR: %ls is missing beside the setup. Extract the whole ZIP and run the setup from that folder.\n", PROGRAM_FILES[i]); goto end; }
+	}
 	/* 2 */
 	if (!step(1)) goto end;
 	mkdirs(a_dest);
-	const wchar_t *subs[] = { L"game", L"recompiled", L"saves", L"textures", L"cheats", L"states", L"logs", L"data", 0 };
-	for (int i = 0; subs[i]; i++) { swprintf(t, MAX_PATH, L"%ls\\%ls", a_dest, subs[i]); mkdirs(t); }
-	swprintf(t, MAX_PATH, L"%ls\\LaytonMiracleMask.exe", a_dest);
-    wchar_t sdl_from[MAX_PATH], sdl_to[MAX_PATH];
-    full(L"files\\SDL3.dll", sdl_from);
-    swprintf(sdl_to, MAX_PATH, L"%ls\\SDL3.dll", a_dest);
-    if (!CopyFileW(sdl_from, sdl_to, FALSE)) {
-        post(L"ERROR: could not install SDL3.dll (error %lu). Check the files folder and close the game.\n", GetLastError());
-        goto end;
-    }
-    full(L"files\\SDL3-LICENSE.txt", sdl_from);
-    swprintf(sdl_to, MAX_PATH, L"%ls\\SDL3-LICENSE.txt", a_dest);
-    if (!CopyFileW(sdl_from, sdl_to, FALSE)) {
-        post(L"ERROR: could not copy SDL3-LICENSE.txt (error %lu)\n", GetLastError());
-        goto end;
-    }
-    if (!unpack_game(t)) { post(L"ERROR: could not write %ls (error %lu; is the game open?)\n", t, GetLastError()); goto end; }
-	const wchar_t *name = wcsrchr(a_rom, L'\\'); name = name ? name + 1 : a_rom;
-	swprintf(game_rom, MAX_PATH, L"%ls\\game\\%ls", a_dest, name);
-	if (_wcsicmp(game_rom, a_rom)) {
-		/* (one copy of the game in game\: any other ROM there goes) */
+	for (int i = 0; PROGRAM_FILES[i]; i++) {
+		full(PROGRAM_FILES[i], from); swprintf(t, MAX_PATH, L"%ls\\%ls", a_dest, PROGRAM_FILES[i]);
+		if (!exists(from) || !_wcsicmp(from, t)) continue;   /* (installing into the extracted folder itself) */
+		if (!CopyFileW(from, t, FALSE)) { post(L"ERROR: could not copy %ls (error %lu; is the game open?)\n", PROGRAM_FILES[i], GetLastError()); goto end; }
+		post(L"  %ls\n", PROGRAM_FILES[i]);
+	}
+	/* 3, 4: the program's --prepare, in the install folder; RecompLauncher's variables would send its data elsewhere */
+	swprintf(exe, MAX_PATH, L"%ls\\%ls", a_dest, GAME_EXE);
+	{
+		static wchar_t e_cc[MAX_PATH + 24], cmd[4 * MAX_PATH];
+		swprintf(e_cc, MAX_PATH + 24, L"ZAKURO_PREPARE_CC=%ls", a_cc);
+		const wchar_t *set[] = { e_cc, 0 };
+		const wchar_t *drop[] = { L"RECOMPLAUNCHER", L"RECOMPLAUNCHER_DATA", L"RECOMPLAUNCHER_MODE", 0 };
+		wchar_t *env = make_env(*a_cc ? set : set + 1, drop);
+		swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" --prepare \"--game=%ls\"", exe, a_rom);
+		int rc = run_child(cmd, a_dest, env);
+		free(env);
+		if (cancel) goto end;
+		if (rc) { post(L"ERROR: the recompile stopped (code %d): see the messages above\n", rc); goto end; }
+	}
+	/* 5: the copy the program keeps is game\game.3ds; a ROM an older setup put in game\ is no longer needed */
+	step(4);
+	{
 		swprintf(t, MAX_PATH, L"%ls\\game\\*", a_dest);
 		WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(t, &fd);
-		if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _wcsicmp(fd.cFileName, name)) { swprintf(t, MAX_PATH, L"%ls\\game\\%ls", a_dest, fd.cFileName); DeleteFileW(t); } } while (FindNextFileW(h, &fd)); FindClose(h); }
-		post(L"  %ls -> game\\\n", name);
-		int last = 0;
-		if (!CopyFileExW(a_rom, game_rom, copy_progress, &last, NULL, 0)) { post(L"ERROR: could not copy the game (error %lu)\n", GetLastError()); goto end; }
+		if (h != INVALID_HANDLE_VALUE) {
+			do {
+				if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || !_wcsicmp(fd.cFileName, L"game.3ds")) continue;
+				const wchar_t *dot = wcsrchr(fd.cFileName, L'.');
+				if (!dot || (_wcsicmp(dot, L".cci") && _wcsicmp(dot, L".3ds") && _wcsicmp(dot, L".cxi") && _wcsicmp(dot, L".cia"))) continue;
+				swprintf(t, MAX_PATH, L"%ls\\game\\%ls", a_dest, fd.cFileName);
+				if (!_wcsicmp(t, a_rom)) continue;   /* (never the file the player picked) */
+				if (DeleteFileW(t)) post(L"  removed the old copy game\\%ls (the game uses game\\game.3ds)\n", fd.cFileName);
+			} while (FindNextFileW(h, &fd));
+			FindClose(h);
+		}
 	}
-	/* 3 */
-	if (!step(2)) goto end;
-	swprintf(t, MAX_PATH, L"%ls\\appdata\\3dsrecomp", work); mkdirs(t);
-	swprintf(t, MAX_PATH, L"%ls\\local", work); mkdirs(t);
-	{	/* the hints Zakuro wrote beside the last library (functions it found running the game) help the next build */
-		wchar_t from[MAX_PATH], to[MAX_PATH];
-		swprintf(from, MAX_PATH, L"%ls\\recompiled\\%016llX.hints", a_dest, id); swprintf(to, MAX_PATH, L"%ls\\appdata\\3dsrecomp\\%016llX.hints", work, id);
-		if (exists(from)) CopyFileW(from, to, FALSE);
-	}
-	/* (3dsrecomp splits CC at spaces: the compiler goes by its file name, its folder first on PATH) */
-	wchar_t e_cc[MAX_PATH + 8], e_app[MAX_PATH + 16], e_loc[MAX_PATH + 16], e_zig[MAX_PATH + 32], ccdir[MAX_PATH];
-	static wchar_t e_path[32768], oldpath[32000];
-	size_t cl = wcslen(cc); int zig = cl >= 7 && !_wcsicmp(cc + cl - 7, L"zig.exe");
-	wcscpy(ccdir, cc); wchar_t *slash = wcsrchr(ccdir, L'\\'); const wchar_t *ccname = slash ? slash + 1 : cc; if (slash) *slash = 0;
-	if (!GetEnvironmentVariableW(L"PATH", oldpath, 32000)) oldpath[0] = 0;
-	swprintf(e_path, 32768, L"PATH=%ls;%ls", ccdir, oldpath);
-	swprintf(e_cc, MAX_PATH + 8, L"CC=%ls%ls", ccname, zig ? L" cc" : L"");
-	swprintf(e_app, MAX_PATH + 16, L"APPDATA=%ls\\appdata", work); swprintf(e_loc, MAX_PATH + 16, L"LOCALAPPDATA=%ls\\local", work);
-	swprintf(e_zig, MAX_PATH + 32, L"ZIG_GLOBAL_CACHE_DIR=%ls\\zig-cache", work);
-	const wchar_t *set[] = { e_cc, e_path, e_app, e_loc, e_zig, 0 };
-	wchar_t *env = make_env(set);
-	wchar_t tool[MAX_PATH]; full(L"files\\3dsrecomp.exe", tool);
-	static wchar_t cmd[4 * MAX_PATH];
-	swprintf(cmd, 4 * MAX_PATH, L"\"%ls\" build \"%ls\" \"%ls\"", tool, game_rom, out);
-	int rc = run_child(cmd, work, env);
-	free(env);
-	if (rc) { post(L"ERROR: 3dsrecomp stopped (code %d): see the messages above\n", rc); goto end; }
-	/* 4 */
-	if (!step(3)) goto end;
-	{
-		wchar_t lib[MAX_PATH], dst[MAX_PATH], old[MAX_PATH];
-		swprintf(lib, MAX_PATH, L"%ls\\%016llX.dll", out, id); swprintf(dst, MAX_PATH, L"%ls\\recompiled\\%016llX.dll", a_dest, id);
-		swprintf(old, MAX_PATH, L"%ls\\recompiled\\%016llX.dll.old", a_dest, id);
-		if (!exists(lib)) { post(L"ERROR: 3dsrecomp made no %ls\n", lib); goto end; }
-		DeleteFileW(old); MoveFileW(dst, old);   /* (a running game keeps the one it loaded) */
-		if (!CopyFileW(lib, dst, FALSE)) { post(L"ERROR: could not copy the library to %ls (error %lu)\n", dst, GetLastError()); goto end; }
-		DeleteFileW(old);
-		post(L"  recompiled\\%016llX.dll\n", id);
-	}
-	if (id == TITLE_ID) {
-		swprintf(t, MAX_PATH, L"%ls\\cheats\\%016llX.txt", a_dest, id);
-		if (!exists(t)) {
-			HANDLE f = CreateFileW(t, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL); DWORD n;
-			if (f != INVALID_HANDLE_VALUE) { WriteFile(f, CHEAT, sizeof CHEAT - 1, &n, NULL); CloseHandle(f); post(L"  cheats\\%016llX.txt (60 FPS, on: Esc > Cheats turns it off)\n", id); }
-		} else post(L"  cheats\\%016llX.txt kept as it was\n", id);
-	}
-	/* 5 */
-	step(4);
-	if (!a_keep) { rmtree(work); post(L"  _build removed\n"); }
-	else post(L"  build files kept in %ls\n", work);
 	ok = 1;
 end:
 	PostMessageW(hwnd, WM_APP_DONE, ok, 0);
 	return 0;
 }
-
 
 /* ---- the window */
 static int pick_folder(const wchar_t *title, wchar_t *out) {
@@ -440,16 +301,11 @@ static void save_fields(void) {
 static void enable_inputs(BOOL on) { for (int i = 0; i < NF; i++) { EnableWindow(h_edit[i], on); EnableWindow(h_browse[i], on); } EnableWindow(h_keep, on); EnableWindow(h_start, on); EnableWindow(lang, on); }
 
 static void start(void) {
-	get_text(F_ROM, a_rom, MAX_PATH); get_text(F_CC, a_cc, MAX_PATH); get_text(F_DEST, a_dest, MAX_PATH); a_keep = IsDlgButtonChecked(hwnd, ID_KEEP) == BST_CHECKED;
+	get_text(F_ROM, a_rom, MAX_PATH); get_text(F_CC, a_cc, MAX_PATH); get_text(F_DEST, a_dest, MAX_PATH);
 	if (!*a_rom || !exists(a_rom)) { MessageBoxW(hwnd, T->need[F_ROM], T->title, MB_ICONWARNING); SetFocus(h_edit[F_ROM]); return; }
 	if (!*a_dest) { MessageBoxW(hwnd, T->need[F_DEST], T->title, MB_ICONWARNING); SetFocus(h_edit[F_DEST]); return; }
 	wchar_t d[MAX_PATH]; if (GetFullPathNameW(a_dest, MAX_PATH, d, NULL)) wcscpy(a_dest, d);
 	if (wcslen(a_dest) > MAX_PATH - 80) { MessageBoxW(hwnd, T->longpath, T->title, MB_ICONWARNING); return; }
-	a_zig = 0;
-	if (!*a_cc && !find_cc(d)) {   /* (no compiler here: Zig, downloaded for this install, when the player says yes) */
-		if (MessageBoxW(hwnd, T->zig_q, T->title, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-		a_zig = 1;
-	}
 	save_fields();
 	if (!job) {
 		job = CreateJobObjectW(NULL, NULL);
@@ -479,7 +335,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 			SendMessageW(h_edit[i], EM_SETLIMITTEXT, MAX_PATH - 1, 0);
 			h_browse[i] = mk(L"BUTTON", BS_OWNERDRAW | WS_TABSTOP, 0, ID_BROWSE + i);
 		}
-		h_keep = mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_KEEP);
+		h_keep = mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_KEEP); ShowWindow(h_keep, SW_HIDE);   /* (the program cleans its build files itself) */
 		copyBtn = mk(L"BUTTON", BS_OWNERDRAW | WS_TABSTOP, 0, ID_COPY);
 		h_log = mk(L"EDIT", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 0, ID_LOG);
 		SendMessageW(h_log, EM_SETLIMITTEXT, 0, 0);

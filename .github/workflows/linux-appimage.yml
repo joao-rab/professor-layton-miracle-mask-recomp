@@ -166,6 +166,13 @@ jobs:
           RUSTFLAGS='-C link-self-contained=no' CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
             ZAKURO_KIT_VERSION="${VERSION#v}" cargo +stable build --locked --release --target "$TARGET" -p zakuro-game
 
+      - name: Build the setup
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          KIT_VERSION="$(echo "${VERSION#v}" | cut -d- -f1)" sh kit/setup/build_setup.sh "$RUNNER_TEMP/$EXE-Setup.exe"
+          file "$RUNNER_TEMP/$EXE-Setup.exe" | grep -F 'x86-64'
+
       - name: Package the portable game
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -177,10 +184,11 @@ jobs:
 
           package="$EXE-$VERSION-windows-x64"
           mkdir -p "dist/$package"
-          cp "$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" README.md LICENSE recomplauncher.json "dist/$package/"
+          # the setup (the GUI install, GitHub's way) and the program it installs (also what RecompLauncher runs)
+          cp "$RUNNER_TEMP/$EXE-Setup.exe" "$RUNNER_TEMP/zakuro/target/$TARGET/release/$EXE.exe" README.md LICENSE recomplauncher.json "dist/$package/"
           cp files/Zakuro-LICENSE.txt files/SDL3-LICENSE.txt "dist/$package/"
           unzip -p "$archive" "SDL3-$SDL_VERSION/x86_64-w64-mingw32/bin/SDL3.dll" > "dist/$package/SDL3.dll"
-          for binary in "dist/$package/$EXE.exe" "dist/$package/SDL3.dll"; do
+          for binary in "dist/$package/$EXE.exe" "dist/$package/$EXE-Setup.exe" "dist/$package/SDL3.dll"; do
             file "$binary" | grep -F 'x86-64'
           done
           (cd dist && zip -qr "$package.zip" "$package" && unzip -tq "$package.zip")
@@ -214,6 +222,7 @@ jobs:
           tar.exe -xf $zip.FullName -C unpacked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $game = Join-Path unpacked $zip.BaseName
+          if (-not (Test-Path -LiteralPath (Join-Path $game "$env:EXE-Setup.exe"))) { Write-Error 'The setup is missing from the ZIP'; exit 1 }
           python kit/test-prepare.py (Join-Path $game "$env:EXE.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check Easy Setup with no compiler (downloads Zig)

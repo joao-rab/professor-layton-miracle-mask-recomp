@@ -19,7 +19,9 @@ Build a native Windows or Linux version of *Professor Layton and the Miracle Mas
 
 **With RecompLauncher.** Add the extracted release in the Developer tab using **Add a build**, then select your decrypted copy in **Easy Setup**. Select **Set Up**, wait for compilation to finish, and press **Play**. You can change the screen layout, window mode, resolution and volume in the launcher. The copy is kept with the install, so later builds can run without the original file.
 
-**Windows x64.** Download and extract the Windows ZIP. Open the executable and select the decrypted ROM, compiler is optional, then select the destination folder a click Install.
+**Windows x64 (setup).** Download and extract the Windows ZIP, then open `LaytonMiracleMask-Setup.exe`. Select your decrypted copy, optionally a C compiler (gcc, clang or zig; leave it empty to use one on your PC or a downloaded Zig), and the install folder, then click **Install**. The setup copies the game program into that folder, compiles your copy there and shows the log. When it finishes, click **Play** or open `LaytonMiracleMask.exe` in the install folder. Opening `LaytonMiracleMask.exe` in the extracted ZIP before installing also brings up the setup.
+
+![The setup](docs/images/setup.png)
 
 ## Linux x86-64
 
@@ -35,7 +37,7 @@ For the tarball use `./AppRun` in place of the AppImage filename. If FUSE is una
 
 ### Updating and recompiling
 
-RecompLauncher uses the copy it kept during setup. For a manual build, run the same program with `--prepare` to check or rebuild the kept copy. The build is skipped when the cached library is current. `--game=PATH` selects a different copy. The existing Windows v1.0 installer remains available in the [v1.0 release](https://github.com/joao-rab/professor-layton-miracle-mask-recomp/releases/tag/v1.0).
+To update a Windows install, extract the new ZIP and run its setup again with the same install folder. Saves, settings, textures and cheats stay, and the hints Zakuro gathered while you played make the new build more complete. RecompLauncher uses the copy it kept during setup. For a manual build, run the program with `--prepare` to check or rebuild the kept copy. The build is skipped when the cached library is current. `--game=PATH` selects a different copy.
 
 ## The install folder
 
@@ -43,7 +45,7 @@ With RecompLauncher these paths are under `recompdata`. The launcher can back up
 
 ```text
 LaytonMiracleMask\
-├─ game\                   your copy of the game
+├─ game\                   game.3ds, the copy of your game kept for play and rebuilds
 ├─ recompiled\             00040000000A8600.dll (the recompiled code) and the hints Zakuro adds while you play
 ├─ saves\                  save data
 ├─ states\                 save states (slots 1 to 9)
@@ -117,7 +119,7 @@ Open **Esc → Cheats** to turn entries on or off. Add your own entries to the s
 - **Saves** are in `saves\`. Back up the whole folder before reinstalling or trying a new build.
 - **Save states** are in `states\00040000000A8600\1.state` to `9.state`. **F2** saves, **F4** loads and **F3** picks the slot; the menu's save-state card does the same. A save state holds the running code, so after a recompile prefer the game's own saves.
 - **Logs** are in `logs\zakuro.log`, with the previous session in `logs\zakuro.previous.log`. Remove personal paths before posting excerpts.
-- **Setup errors** appear in RecompLauncher’s setup log, or in the terminal for a manual build.
+- **Setup errors** appear in the setup's build log (**Copy** puts it on the clipboard), in RecompLauncher's setup log, or in the terminal for a manual build.
 
 ## Building from source
 
@@ -131,6 +133,8 @@ git apply --whitespace=nowarn ../kit/zakuro-local.patch
 git apply --whitespace=nowarn ../kit/recomplauncher.patch
 cargo build --locked --release -p zakuro-game
 ```
+
+The Windows setup is a small Win32 program in `kit/setup`. Build it with MinGW-w64 (`KIT_VERSION=1.2 sh kit/setup/build_setup.sh`); it installs the `LaytonMiracleMask.exe` placed beside it.
 
 On Linux install the build libraries `libasound2-dev`, `libudev-dev` and `pkg-config`. To cross-compile for Windows from Linux, install MinGW-w64, add the `x86_64-pc-windows-gnu` Rust target and run the build with `RUSTFLAGS='-C link-self-contained=no'` and `--target x86_64-pc-windows-gnu`.
 
@@ -153,7 +157,7 @@ On Linux install the build libraries `libasound2-dev`, `libudev-dev` and `pkg-co
 
 ## Packaging a release
 
-The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks the portable Windows and Linux downloads. A tag such as `v1.1` stages the ZIP, AppImage and tarball in a release draft. Each package contains `recomplauncher.json`. To package Linux locally, run `sh kit/linux/package.sh <built LaytonMiracleMask> vX.Y dist`.
+The **PC kits** [GitHub Actions workflow](.github/workflows/linux-appimage.yml) builds and checks the portable Windows and Linux downloads. A tag such as `v1.2` stages the ZIP, AppImage and tarball in a release draft. The Windows ZIP carries the setup, the game program and `recomplauncher.json`; each Linux package contains `recomplauncher.json` too. To package Linux locally, run `sh kit/linux/package.sh <built LaytonMiracleMask> vX.Y dist`.
 
 ## Credits
 
