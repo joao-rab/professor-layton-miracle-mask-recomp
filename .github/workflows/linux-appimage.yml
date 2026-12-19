@@ -239,7 +239,10 @@ jobs:
           if (-not ($out -match 'Downloading the C compiler')) { Write-Error 'Zig was not downloaded'; exit 1 }
 
   release:
-    if: github.ref_type == 'tag'
+    # a version tag, or a run started by hand with a version: the draft's tag is made when it is published
+    if: github.ref_type == 'tag' || inputs.version != ''
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
     needs: [build, windows-test]
     runs-on: ubuntu-latest
     permissions:
@@ -251,23 +254,25 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.EXE }}-${{ github.ref_name }}-*-x64
+          pattern: ${{ env.EXE }}-${{ env.TAG }}-*-x64
           path: dist
           merge-multiple: true
 
       - name: Release notes
         run: |
-          notes="docs/releases/$GITHUB_REF_NAME.md"
+          notes="docs/releases/$TAG.md"
           [ -f "$notes" ] || printf 'See the [README](%s/%s#readme).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" > "$notes"
 
       - name: Stage the release
         uses: softprops/action-gh-release@v2
         with:
-          name: ${{ github.ref_name }}
-          body_path: docs/releases/${{ github.ref_name }}.md
+          name: ${{ env.TAG }}
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          body_path: docs/releases/${{ env.TAG }}.md
           draft: true
           fail_on_unmatched_files: true
           files: |
-            dist/${{ env.EXE }}-${{ github.ref_name }}-windows-x64.zip
-            dist/${{ env.EXE }}-${{ github.ref_name }}-linux-x64.AppImage
-            dist/${{ env.EXE }}-${{ github.ref_name }}-linux-x64.tar.gz
+            dist/${{ env.EXE }}-${{ env.TAG }}-windows-x64.zip
+            dist/${{ env.EXE }}-${{ env.TAG }}-linux-x64.AppImage
+            dist/${{ env.EXE }}-${{ env.TAG }}-linux-x64.tar.gz
