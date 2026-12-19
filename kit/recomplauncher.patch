@@ -21,7 +21,7 @@ index d1ec68d..ebf48ad 100644
 +recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
  zakuro = { path = "../zakuro" }
 diff --git a/crates/game/src/main.rs b/crates/game/src/main.rs
-index 3e08157..3deb369 100644
+index 3e08157..5b8ae33 100644
 --- a/crates/game/src/main.rs
 +++ b/crates/game/src/main.rs
 @@ -12,8 +12,11 @@
@@ -47,11 +47,13 @@ index 3e08157..3deb369 100644
      let mut found: Vec<PathBuf> = std::fs::read_dir(dir.join("game")).ok()?
          .filter_map(|entry| entry.ok().map(|entry| entry.path()))
          .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cci", "3ds", "cxi", "cia"].contains(&e.to_ascii_lowercase().as_str())))
-@@ -56,19 +63,62 @@ fn rom(dir: &Path) -> Option<PathBuf> {
+@@ -56,19 +63,59 @@ fn rom(dir: &Path) -> Option<PathBuf> {
  
  fn main() {
      let exe = std::env::current_exe().expect("where the program is");
 -    let dir = exe.parent().expect("its folder").to_path_buf();
+-    for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
+-        let _ = std::fs::create_dir_all(dir.join(sub));
 +    let bin = exe.parent().expect("its folder");
 +    let launcher_data = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|path| !path.is_empty());
 +    let cache = if launcher_data.is_some() { "cache" } else { "data/cache" };
@@ -92,9 +94,6 @@ index 3e08157..3deb369 100644
 +            std::process::exit(1);
 +        }
 +        return;
-+    }
-     for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
-         let _ = std::fs::create_dir_all(dir.join(sub));
      }
      // (before any thread: Zakuro reads Windows' data places from these, settings and caches go to data\)
      unsafe {
@@ -113,7 +112,7 @@ index 3e08157..3deb369 100644
          }
          std::env::set_var("ZAKURO_GAME_LAYOUT", "1");
          std::env::set_var("ZAKURO_WINDOW_TITLE", NAME);
-@@ -76,21 +126,50 @@ fn main() {
+@@ -76,21 +123,54 @@ fn main() {
          std::env::set_var("ZAKURO_PROJECT_URL", PROJECT);
          std::env::set_var("ZAKURO_FPS_CREDIT", FPS_CREDIT);
      }
@@ -141,6 +140,10 @@ index 3e08157..3deb369 100644
 +        message(&text);
          return;
      };
++    // (only once there is a game to play: opened by hand in the extracted ZIP, it leaves the folder as it was)
++    for sub in ["game", "recompiled", "saves", "textures", "cheats", "states", "logs", "data"] {
++        let _ = std::fs::create_dir_all(dir.join(sub));
++    }
      let mut args = vec![rom.to_string_lossy().into_owned(), "--data".into(), dir.to_string_lossy().into_owned()];
      // (the setup names it after the copy's title id; another region's copy has its own)
      // (dll on Windows, so on Linux)
