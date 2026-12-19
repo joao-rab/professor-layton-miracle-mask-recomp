@@ -19,11 +19,7 @@ Build a native Windows or Linux version of *Professor Layton and the Miracle Mas
 
 **With RecompLauncher.** Add the extracted release in the Developer tab using **Add a build**, then select your decrypted copy in **Easy Setup**. Select **Set Up**, wait for compilation to finish, and press **Play**. You can change the screen layout, window mode, resolution and volume in the launcher. The copy is kept with the install, so later builds can run without the original file.
 
-**Windows x64.** Download and extract the Windows ZIP. From the extracted folder in PowerShell, run the command below and wait for it to finish. Then open `LaytonMiracleMask.exe` to play.
-
-```powershell
-.\LaytonMiracleMask.exe --prepare '--game=C:\path with spaces\Miracle Mask.3ds' | Out-Host
-```
+**Windows x64.** Download and extract the Windows ZIP. Open the executable and select the decrypted ROM, compiler is optional, then select the destination folder a click Install.
 
 ## Linux x86-64
 
