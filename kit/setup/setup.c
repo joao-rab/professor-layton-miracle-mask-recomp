@@ -89,6 +89,22 @@ static void post(const wchar_t *fmt, ...) {
 	wchar_t buf[2048]; va_list ap; va_start(ap, fmt); vswprintf(buf, 2048, fmt, ap); va_end(ap);
 	PostMessageW(hwnd, WM_APP_OUT, 0, (LPARAM)_wcsdup(buf));
 }
+/* the same, but in place of the log's last line (a count or a percentage that keeps moving) */
+static void post_over(const wchar_t *line) {
+	size_t n = wcslen(line); wchar_t *c = malloc((n + 2) * sizeof *c); if (!c) return;
+	wcscpy(c, line); wcscat(c, L"\n");
+	PostMessageW(hwnd, WM_APP_OUT, 1, (LPARAM)c);
+}
+/* removes the log's last line (the text after the last line break but one) */
+static void drop_last_line(void) {
+	int len = GetWindowTextLengthW(h_log); if (len <= 0) return;
+	wchar_t *all = malloc((len + 1) * sizeof *all); if (!all) return;
+	GetWindowTextW(h_log, all, len + 1);
+	int end = len; if (end >= 2 && all[end - 2] == L'\r' && all[end - 1] == L'\n') end -= 2;
+	int start = end; while (start > 0 && all[start - 1] != L'\n') start--;
+	free(all);
+	SendMessageW(h_log, EM_SETSEL, start, len); SendMessageW(h_log, EM_REPLACESEL, FALSE, (LPARAM)L"");
+}
 /* ---- the ROM: NCSD (.cci/.3ds) or a bare NCCH (.cxi); its first partition's program id, and whether it is decrypted */
 static int read_rom(const wchar_t *path, unsigned long long *id, int *decrypted) {
 	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -131,21 +147,24 @@ static wchar_t *make_env(const wchar_t **set, const wchar_t **drop) {
 static void mkdirs(const wchar_t *dir) { SHCreateDirectoryExW(NULL, dir, NULL); }
 static int step(int n) { PostMessageW(hwnd, WM_APP_STEP, n, 0); post(L"%ls\n", T->steps[n]); return !cancel; }
 
-/* one line of the program's output. "progress <0..1> <what>" moves the steps; the many "Compiling native code (n/total)"
-   lines show every 10%; anything else (notes, errors) goes to the log as it is */
-static int shown_stage, shown_tenth;
+/* one line of the program's output. "progress <0..1> <what>" moves the steps; a line that only counts on from the one
+   before ("Compiling native code (12/40)", "Downloading the C compiler (Zig, 55%)") takes its place in the log;
+   anything else (notes, errors) goes to the log as it is */
+static int shown_stage;
+static wchar_t last_what[256];
 static void on_line(const wchar_t *line) {
 	if (!*line) return;
-	if (wcsncmp(line, L"progress ", 9)) { post(L"%ls\n", line); return; }
+	if (wcsncmp(line, L"progress ", 9)) { last_what[0] = 0; post(L"%ls\n", line); return; }
 	wchar_t *rest; double p = wcstod(line + 9, &rest); while (*rest == L' ') rest++;
-	int want = p >= 1.0 ? 3 : p >= 0.92 ? 3 : p >= 0.1 ? 2 : 1;
-	if (want > shown_stage) { shown_stage = want; step(want); }
-	if (!wcsncmp(rest, L"Compiling native code (", 23)) {
-		int tenth = (int)((p - 0.2) / 0.7 * 10.0);
-		if (tenth <= shown_tenth) return;
-		shown_tenth = tenth;
-	}
-	post(L"  %ls\n", rest);
+	int want = p >= 0.92 ? 3 : p >= 0.1 ? 2 : 1;
+	if (want > shown_stage) { shown_stage = want; step(want); last_what[0] = 0; }
+	/* what the line is about: its text before " (" */
+	wchar_t what[256]; const wchar_t *paren = wcsstr(rest, L" ("); size_t k = paren ? (size_t)(paren - rest) : wcslen(rest);
+	if (k > 255) k = 255;
+	wcsncpy(what, rest, k); what[k] = 0;
+	wchar_t text[600]; swprintf(text, 600, L"  %ls", rest);
+	if (paren && !wcscmp(what, last_what)) post_over(text);
+	else { wcscpy(last_what, paren ? what : L""); post(L"%ls\n", text); }
 }
 
 /* runs the game's program, its output into the log line by line; in the job (closing the window stops it and its compilers) */
@@ -189,7 +208,7 @@ static DWORD WINAPI worker(LPVOID arg) {
 	int ok = 0;
 	wchar_t t[MAX_PATH * 2], from[MAX_PATH], exe[MAX_PATH];
 	unsigned long long id = 0; int decrypted = 0;
-	shown_stage = 0; shown_tenth = 0;
+	shown_stage = 0; last_what[0] = 0;
 	/* 1 */
 	step(0);
 	if (!read_rom(a_rom, &id, &decrypted)) { post(L"ERROR: %ls is not a 3DS game (no NCSD / NCCH header)\n", a_rom); goto end; }
@@ -390,7 +409,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 		else if (id == ID_OPEN) open_dest(0);
 		return 0;
 	}
-	case WM_APP_OUT: { wchar_t *w = (wchar_t *)lp; append(w); free(w); return 0; }
+	case WM_APP_OUT: { wchar_t *w = (wchar_t *)lp; if (wp) drop_last_line(); append(w); free(w); return 0; }
 	case WM_APP_STEP: stage = (int)wp + 1; refresh_status(); return 0;
 	case WM_APP_DONE:
 		running = 0; enable_inputs(TRUE);
